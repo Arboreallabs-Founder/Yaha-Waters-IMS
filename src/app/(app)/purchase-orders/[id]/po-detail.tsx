@@ -51,6 +51,18 @@ export async function PoDetail({ id, scope }: { id: string; scope: "normal" | "c
       (po.status === "pending_signature" && !!profile?.id && profile.id === po.created_by));
   const canDelete = canDeletePurchaseOrders(profile?.role, po);
 
+  // Non-full-Admins can't date a PO before the day it was first created
+  // (a revision counts from its original PO). Enforced in the database too.
+  let minPoDate: string | null = null;
+  if (!canManageUsers(profile)) {
+    let createdAt = po.created_at;
+    if (po.root_po_id) {
+      const { data: root } = await supabase.from("purchase_orders").select("created_at").eq("id", po.root_po_id).maybeSingle();
+      createdAt = root?.created_at ?? createdAt;
+    }
+    minPoDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(createdAt));
+  }
+
   let currentRevisionId: string | null = null;
   if (po.superseded_by) {
     const rootId = po.root_po_id ?? po.id;
@@ -298,6 +310,7 @@ export async function PoDetail({ id, scope }: { id: string; scope: "normal" | "c
             vendorComponentIds={vendorComponentIds}
             vendorName={po.vendor_id ? vName.get(po.vendor_id) ?? null : null}
             canWrite={canWrite}
+            minPoDate={minPoDate}
             canSeeFinancials={finance}
             signedApproverNames={signedApproverNames}
           />

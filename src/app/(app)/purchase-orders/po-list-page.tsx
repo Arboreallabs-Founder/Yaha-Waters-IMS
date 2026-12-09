@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { getProfile, canSeeFinancials, canWriteMasters, canDownloadReports } from "@/lib/auth";
+import { getProfile, canSeeFinancials, canWriteMasters, canDownloadReports, canManageUsers } from "@/lib/auth";
 import { getVendors, getComponentsFull } from "@/lib/masters-data";
 import { canApprovePoLine } from "@/lib/roles";
 import { PageHeader } from "@/components/page-header";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { MobileRowCard } from "@/components/ui/mobile-row-card";
-import { formatDate, formatNumber, formatINR, cn } from "@/lib/utils";
+import { formatDate, formatNumber, formatINR, cn, todayIST } from "@/lib/utils";
 import { approversBySlot, computeSigningStates, joinSignerNames } from "@/lib/signatures";
 import { NewPoButton } from "./new-po-button";
 import { PoLineApprovalActions } from "./po-line-approval-actions";
@@ -95,7 +95,7 @@ export async function PoListPage({ scope, tab }: { scope: PoScope; tab: string }
             ? "Consumables bought for stock from consumables vendors. Projects consume them straight from stock through requisitions — they are never blocked for a project."
             : "Orders to vendors. Batched across projects; project tags are back-fillable."
         }
-        action={canWrite && tab === "all" ? <NewPoButton vendors={vendors ?? []} defaultPoNo={nextPoNo ?? ""} consumables={consumables} /> : undefined}
+        action={canWrite && tab === "all" ? <NewPoButton vendors={vendors ?? []} defaultPoNo={nextPoNo ?? ""} consumables={consumables} canPickDate={canManageUsers(profile)} today={todayIST()} /> : undefined}
       />
 
       <div className="mb-6 flex gap-1 border-b border-border">

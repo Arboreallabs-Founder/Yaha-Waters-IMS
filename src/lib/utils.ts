@@ -20,6 +20,11 @@ export function formatNumber(value: number | null | undefined) {
   return new Intl.NumberFormat("en-IN").format(value);
 }
 
+/** Today's date in India (YYYY-MM-DD), whatever the server's or browser's time zone. */
+export function todayIST(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+}
+
 export function formatDate(value: string | null | undefined) {
   if (!value) return "—";
   return new Date(value).toLocaleDateString("en-IN", {
