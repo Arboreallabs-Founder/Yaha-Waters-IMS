@@ -15,17 +15,11 @@ export function NewPoButton({
   vendors,
   defaultPoNo,
   consumables = false,
-  canPickDate = false,
-  today,
 }: {
   vendors: { id: string; name: string }[];
   defaultPoNo: string;
   /** Raised from the Consumables module: marked Consumables, vendor required. */
   consumables?: boolean;
-  /** Full Admin: may date the PO other than today. Everyone else gets today, fixed. */
-  canPickDate?: boolean;
-  /** Today in India (YYYY-MM-DD). */
-  today: string;
 }) {
   const router = useRouter();
   const vendorItems = React.useMemo(() => vendors.map((v) => ({ value: v.id, label: v.name })), [vendors]);
@@ -68,14 +62,7 @@ export function NewPoButton({
           </div>
           <div className="space-y-1.5">
             <Label>PO date</Label>
-            {canPickDate ? (
-              <Input name="po_date" type="date" defaultValue={today} />
-            ) : (
-              <>
-                <Input type="date" value={today} readOnly disabled />
-                <p className="text-xs text-muted-foreground">A new PO is dated today. Only a full Admin can change it.</p>
-              </>
-            )}
+            <Input name="po_date" type="date" />
           </div>
           {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
           <div className="flex justify-end gap-2 pt-2">

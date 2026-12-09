@@ -2,11 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { getProfile, canManageUsers } from "@/lib/auth";
+import { getProfile } from "@/lib/auth";
 import { canDeletePurchaseOrders, canApprovePoLine } from "@/lib/roles";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizePoTerms } from "@/lib/po-terms";
-import { todayIST } from "@/lib/utils";
 
 export type ActionResult = {
   ok?: true;
@@ -85,9 +84,6 @@ export async function createPO(fd: FormData): Promise<ActionResult> {
   if (fd.get("is_consumables") === "1" && !String(fd.get("vendor_id") ?? "").trim()) {
     return { error: "Pick the consumables vendor for this PO." };
   }
-  // A new PO is dated today; only a full Admin may pick another date (the
-  // database enforces the same — migration 0120).
-  const po_date = canManageUsers(p) ? String(fd.get("po_date") ?? "") || todayIST() : todayIST();
   let poNo = manualPoNo || (await supabase.rpc("next_po_no")).data;
   for (let attempt = 0; ; attempt++) {
     const { data, error } = await supabase
@@ -95,7 +91,7 @@ export async function createPO(fd: FormData): Promise<ActionResult> {
       .insert({
         po_no: poNo,
         vendor_id: String(fd.get("vendor_id") ?? "") || null,
-        po_date,
+        po_date: String(fd.get("po_date") ?? "") || null,
         status: "draft",
         source: "system",
         is_consumables: fd.get("is_consumables") === "1",

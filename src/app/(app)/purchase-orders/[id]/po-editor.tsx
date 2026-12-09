@@ -82,7 +82,6 @@ export function PoEditor({
   vendorComponentIds,
   vendorName,
   canWrite,
-  minPoDate = null,
   canSeeFinancials,
   stockOnly = false,
   signedApproverNames = [],
@@ -104,8 +103,6 @@ export function PoEditor({
   vendorComponentIds: string[];
   vendorName: string | null;
   canWrite: boolean;
-  /** Earliest PO date this user may set (the day the PO was first created); null = no limit (full Admin). */
-  minPoDate?: string | null;
   canSeeFinancials: boolean;
   /** Consumables PO: every line is plain stock, so there's no project to pick. */
   stockOnly?: boolean;
@@ -230,10 +227,7 @@ export function PoEditor({
           </div>
           <div className="space-y-1.5">
             <Label>PO date</Label>
-            <Input name="po_date" type="date" defaultValue={header.po_date ?? ""} min={minPoDate ? (header.po_date && header.po_date < minPoDate ? header.po_date : minPoDate) : undefined} />
-            {minPoDate && (
-              <p className="text-xs text-muted-foreground">Can&apos;t be before {formatDate(minPoDate)}, when this PO was created.</p>
-            )}
+            <Input name="po_date" type="date" defaultValue={header.po_date ?? ""} />
           </div>
           <div className="space-y-1.5">
             <Label>Status</Label>
