@@ -13,7 +13,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { ROLE_CHOICES, roleChoiceOf, roleLabel, type Role } from "@/lib/roles";
 import { formatDate } from "@/lib/utils";
-import { createUser, updateUser, type ActionResult } from "./actions";
+import { createUser, updateUser, resetUserPassword, type ActionResult } from "./actions";
 
 type AppUser = {
   id: string;
@@ -34,6 +34,20 @@ export function UsersManager({ users }: { users: AppUser[] }) {
   const [error, setError] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState(false);
   const [query, setQuery] = React.useState("");
+  const [resetMsg, setResetMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
+  const [resetting, setResetting] = React.useState(false);
+
+  async function onReset(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    setResetting(true);
+    setResetMsg(null);
+    const res = await resetUserPassword(new FormData(form));
+    setResetting(false);
+    if (res?.error) { setResetMsg({ ok: false, text: res.error }); return; }
+    form.reset();
+    setResetMsg({ ok: true, text: "Password reset. Give the new password to the user — they can change it from the menu → Change password." });
+  }
   const filteredUsers = users.filter((u) => {
     if (!query) return true;
     const q = query.toLowerCase();
@@ -87,7 +101,7 @@ export function UsersManager({ users }: { users: AppUser[] }) {
               </TableCell>
               <TableCell className="text-muted-foreground">{formatDate(u.created_at)}</TableCell>
               <TableCell className="text-right">
-                <Button variant="ghost" size="icon" onClick={() => { setError(null); setEditing(u); }} aria-label="Edit">
+                <Button variant="ghost" size="icon" onClick={() => { setError(null); setResetMsg(null); setEditing(u); }} aria-label="Edit">
                   <Pencil className="size-4" />
                 </Button>
               </TableCell>
@@ -133,6 +147,20 @@ export function UsersManager({ users }: { users: AppUser[] }) {
               <span className="text-sm font-medium">Active (can sign in)</span>
             </label>
             <FormFooter error={error} pending={pending} onCancel={() => setEditing(null)} />
+          </form>
+        )}
+        {editing && (
+          <form onSubmit={onReset} className="mt-6 space-y-3 border-t border-border pt-4">
+            <input type="hidden" name="id" value={editing.id} />
+            <p className="text-sm font-medium">Reset password</p>
+            <p className="text-xs text-muted-foreground">Sets a new temporary password for this user, e.g. if they forgot theirs.</p>
+            <div className="flex gap-2">
+              <Input name="password" type="text" minLength={6} required placeholder="New password (min 6 characters)" autoComplete="off" />
+              <Button type="submit" variant="outline" loading={resetting}>Reset</Button>
+            </div>
+            {resetMsg && (
+              <p className={`rounded-md px-3 py-2 text-sm ${resetMsg.ok ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>{resetMsg.text}</p>
+            )}
           </form>
         )}
       </Dialog>

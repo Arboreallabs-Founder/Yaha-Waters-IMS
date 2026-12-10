@@ -100,3 +100,20 @@ export async function removePushSubscription(fd: FormData): Promise<ActionResult
   if (error) return { error: error.message };
   return { ok: true };
 }
+
+/** Anyone signed in changes their own password (new one entered twice). */
+export async function changeMyPassword(fd: FormData): Promise<ActionResult> {
+  const p = await getProfile();
+  if (!p) return { error: "Not signed in." };
+  const password = String(fd.get("password") ?? "");
+  const confirm = String(fd.get("confirm") ?? "");
+  if (password.length < 6) return { error: "The new password must be at least 6 characters." };
+  if (password !== confirm) return { error: "The two passwords don't match." };
+  const supabase = await createClient();
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) {
+    if (/different from the old/i.test(error.message)) return { error: "That's your current password — choose a different one." };
+    return { error: error.message };
+  }
+  return { ok: true };
+}

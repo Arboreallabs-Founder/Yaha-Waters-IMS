@@ -12,6 +12,19 @@ async function requireAdmin() {
   return canManageUsers(profile) ? profile : null;
 }
 
+/** Pull the real message out of an edge-function error (it hides in .context, a Response). */
+async function functionError(error: { message: string }): Promise<string> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const ctx = (error as any).context;
+    const parsed = ctx?.json ? await ctx.json() : null;
+    if (parsed?.error) return parsed.error;
+  } catch {
+    /* ignore */
+  }
+  return error.message;
+}
+
 export async function createUser(fd: FormData): Promise<ActionResult> {
   if (!(await requireAdmin())) return { error: "Admin only." };
   const supabase = await createClient();
@@ -55,5 +68,19 @@ export async function updateUser(fd: FormData): Promise<ActionResult> {
     })
     .eq("id", id);
   if (error) return { error: error.message };
+  return { ok: true };
+}
+
+/** Full Admin sets a new temporary password for someone (e.g. they forgot theirs). */
+export async function resetUserPassword(fd: FormData): Promise<ActionResult> {
+  if (!(await requireAdmin())) return { error: "Admin only." };
+  const user_id = String(fd.get("id") ?? "");
+  const password = String(fd.get("password") ?? "");
+  if (!user_id) return { error: "Missing user." };
+  if (password.length < 6) return { error: "The password must be at least 6 characters." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.functions.invoke("admin-reset-password", { body: { user_id, password } });
+  if (error) return { error: await functionError(error) };
+  if (data?.error) return { error: data.error };
   return { ok: true };
 }

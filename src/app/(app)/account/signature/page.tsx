@@ -5,6 +5,7 @@ import { requireProfile } from "@/lib/auth";
 import { PageHeader } from "@/components/page-header";
 import { SignatureManager } from "./signature-manager";
 import { PushNotificationsToggle } from "../push-notifications-toggle";
+import { ChangePasswordForm } from "../change-password-form";
 
 export default async function MySignaturePage() {
   const profile = await requireProfile();
@@ -30,6 +31,11 @@ export default async function MySignaturePage() {
         Notifications
       </h2>
       <PushNotificationsToggle />
+
+      <h2 id="password" className="mb-3 mt-8 scroll-mt-20 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+        Password
+      </h2>
+      <ChangePasswordForm />
     </div>
   );
 }
