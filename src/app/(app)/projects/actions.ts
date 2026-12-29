@@ -29,7 +29,7 @@ export async function upsert(fd: FormData): Promise<ActionResult> {
     delivery_date: text("delivery_date"),
     is_internal,
   };
-  const problem = projectDetailsError({ isNew: !id, company, ...details });
+  const problem = projectDetailsError({ isNew: !id, company, ...details, budgeted_cost: text("customer_po_value") });
   if (problem) return { error: problem };
 
   const payload: Record<string, unknown> = { ...details, customer_id: text("customer_id") };

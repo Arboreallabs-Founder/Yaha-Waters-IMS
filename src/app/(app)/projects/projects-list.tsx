@@ -18,7 +18,7 @@ import { formatINR, formatDate } from "@/lib/utils";
 import { cn } from "@/lib/utils";
 import type { ActionResult } from "@/lib/server/crud";
 import { downloadSheet } from "@/lib/xlsx-format";
-import { PROJECT_COMPANIES, isMissingPoNo, projectDetailsError } from "@/lib/project-rules";
+import { MIN_BUDGETED_COST, PROJECT_COMPANIES, isMissingPoNo, projectDetailsError } from "@/lib/project-rules";
 
 const PHASE_NAME: Record<string, string> = {
   planning: "Planning",
@@ -175,6 +175,7 @@ export function ProjectsList({
       customer_po_number: text("customer_po_number"),
       order_date: text("order_date"),
       delivery_date: text("delivery_date"),
+      budgeted_cost: text("customer_po_value"),
       is_internal: canMarkInternal ? fd.get("is_internal") === "on" : !!editing?.is_internal,
     });
     if (problem) { setError(problem); return; }
@@ -413,6 +414,10 @@ function ProjectForm({
   const [company, setCompany] = React.useState("");
   const [internal, setInternal] = React.useState(!!initial?.is_internal);
   const [orderDate, setOrderDate] = React.useState(initial?.order_date ?? "");
+  const [deliveryDate, setDeliveryDate] = React.useState(initial?.delivery_date ?? "");
+  const [budget, setBudget] = React.useState(String(initial?.customer_po_value ?? ""));
+  const datesWrong = !!orderDate && !!deliveryDate && deliveryDate < orderDate;
+  const budgetTooSmall = !internal && budget !== "" && Number(budget) < MIN_BUDGETED_COST;
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       {initial && <input type="hidden" name="id" value={initial.id} />}
@@ -474,7 +479,8 @@ function ProjectForm({
 
         {canSeeFinancials && (
           <Field label="Budgeted Company Cost (₹)">
-            <Input name="customer_po_value" type="number" step="any" defaultValue={initial?.customer_po_value ?? ""} />
+            <Input name="customer_po_value" type="number" step="any" min={internal ? undefined : MIN_BUDGETED_COST} value={budget} onChange={(e) => setBudget(e.target.value)} />
+            {budgetTooSmall && <p className="text-xs text-red-700">Must be at least 4 digits (₹1,000 or more).</p>}
           </Field>
         )}
 
@@ -483,7 +489,8 @@ function ProjectForm({
         </Field>
 
         <Field label="Delivery date" required={!internal}>
-          <Input name="delivery_date" type="date" required={!internal} min={orderDate || undefined} defaultValue={initial?.delivery_date ?? ""} />
+          <Input name="delivery_date" type="date" required={!internal} min={orderDate || undefined} value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} />
+          {datesWrong && <p className="text-xs text-red-700">Can&apos;t be before the order date.</p>}
         </Field>
       </div>
 
