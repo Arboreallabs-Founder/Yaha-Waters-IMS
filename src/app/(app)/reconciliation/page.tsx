@@ -10,6 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { formatNumber, formatDate, projectLabel } from "@/lib/utils";
+import { BomVarianceTable } from "./bom-variance-table";
 import { UntaggedGrnTagger } from "./untagged-grn-tagger";
 import { readAll } from "@/lib/server/read-all";
 
@@ -23,7 +24,7 @@ export default async function ReconciliationPage() {
   const supabase = await createClient();
 
   const [
-    { data: variance },
+    variance,
     { data: untagged },
     { data: missingPo },
     { data: stale },
@@ -35,7 +36,7 @@ export default async function ReconciliationPage() {
     vendorsAll,
     draftGrnsAll,
   ] = await Promise.all([
-    supabase.from("v_bom_variance").select("*").or("uncovered_qty.gt.0,receive_gap.gt.0"),
+    readAll((f, t) => supabase.from("v_bom_variance").select("*").or("uncovered_qty.gt.0,receive_gap.gt.0").order("project_id").order("component_id").range(f, t)),
     supabase.from("v_untagged_receipts").select("*").order("received_at", { ascending: false }),
     supabase.from("v_missing_po").select("*"),
     supabase.from("v_stale_stock").select("*").order("age_days", { ascending: false }),
@@ -91,7 +92,7 @@ export default async function ReconciliationPage() {
 
   const cards = [
     { label: "Below minimum", n: minRows.length, href: "#min-stock" },
-    { label: "BOM variance", n: variance?.length ?? 0, href: "#bom-variance" },
+    { label: "BOM variance", n: variance.length, href: "#bom-variance" },
     { label: "Untagged receipts", n: untagged?.length ?? 0, href: "#untagged" },
     { label: "Missing PO", n: missingPo?.length ?? 0, href: "#missing-po" },
     { label: "Stale stock", n: stale?.length ?? 0, href: "#stale" },
@@ -136,30 +137,22 @@ export default async function ReconciliationPage() {
           },
           {
             id: "bom-variance",
-            label: tabLabel("BOM variance", variance?.length ?? 0),
+            label: tabLabel("BOM variance", variance.length),
             content: (
-              <Check title="BOM vs Ordered vs Received variance" empty={(variance?.length ?? 0) === 0}>
-                <Table>
-                  <TableHeader><TableRow>
-                    <TableHead>Project</TableHead><TableHead>Component</TableHead><TableHead>Required</TableHead>
-                    <TableHead>Ordered</TableHead><TableHead>Received</TableHead><TableHead>WIP / stock</TableHead>
-                    <TableHead>Still to order</TableHead><TableHead>Receive gap</TableHead>
-                  </TableRow></TableHeader>
-                  <TableBody>
-                    {(variance ?? []).map((r, i) => (
-                      <TableRow key={i}>
-                        <TableCell><Link href={`/projects/${r.project_id}`} className="text-primary hover:underline">{projNo.get(r.project_id) ?? "—"}</Link></TableCell>
-                        <TableCell className="font-medium">{r.component_id ? compLabel.get(r.component_id) ?? "—" : "—"}</TableCell>
-                        <TableCell>{formatNumber(r.required_qty)}</TableCell>
-                        <TableCell>{formatNumber(r.ordered_qty)}</TableCell>
-                        <TableCell>{formatNumber(r.received_qty)}</TableCell>
-                        <TableCell className="text-muted-foreground">{formatNumber(Number(r.consumed_qty ?? 0) + Number(r.on_hand_qty ?? 0))}</TableCell>
-                        <TableCell>{Number(r.uncovered_qty) > 0 ? <Badge variant="warning">{formatNumber(r.uncovered_qty)}</Badge> : "—"}</TableCell>
-                        <TableCell>{Number(r.receive_gap) > 0 ? <Badge variant="secondary">{formatNumber(r.receive_gap)}</Badge> : "—"}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+              <Check title="BOM vs Ordered vs Received variance" empty={variance.length === 0}>
+                <BomVarianceTable
+                  rows={variance.map((r) => ({
+                    project_id: r.project_id!,
+                    project_label: projNo.get(r.project_id!) ?? "—",
+                    component_label: r.component_id ? compLabel.get(r.component_id) ?? "—" : "—",
+                    required: Number(r.required_qty ?? 0),
+                    ordered: Number(r.ordered_qty ?? 0),
+                    received: Number(r.received_qty ?? 0),
+                    wip_stock: Number(r.consumed_qty ?? 0) + Number(r.on_hand_qty ?? 0),
+                    still_to_order: Number(r.uncovered_qty ?? 0),
+                    receive_gap: Number(r.receive_gap ?? 0),
+                  }))}
+                />
               </Check>
             ),
           },
