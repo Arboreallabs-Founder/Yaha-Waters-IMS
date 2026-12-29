@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { getProfile, canWriteMasters, canSeeFinancials, requirePathAccess } from "@/lib/auth";
+import { getProfile, canWriteMasters, canSeeFinancials, canDownloadReports, requirePathAccess } from "@/lib/auth";
 import { getCustomers } from "@/lib/masters-data";
 import { PageHeader } from "@/components/page-header";
 import { ProjectsList } from "./projects-list";
@@ -33,6 +33,7 @@ export default async function ProjectsPage() {
         customers={customers ?? []}
         canWrite={canWriteMasters(profile?.role)}
         canSeeFinancials={canSeeFinancials(profile?.role)}
+        canDownload={canDownloadReports(profile?.role)}
         upsertAction={upsert}
         deleteAction={remove}
       />

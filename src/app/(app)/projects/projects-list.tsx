@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Plus, Pencil, Trash2, Search, ArrowRight, PauseCircle } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, ArrowRight, PauseCircle, FileSpreadsheet } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,6 +17,47 @@ import {
 import { formatINR, formatDate } from "@/lib/utils";
 import { cn } from "@/lib/utils";
 import type { ActionResult } from "@/lib/server/crud";
+import { downloadSheet } from "@/lib/xlsx-format";
+
+const PHASE_NAME: Record<string, string> = {
+  planning: "Planning",
+  doc_approval: "Doc approval",
+  procurement: "Procurement",
+  production: "Production",
+  dispatched: "Dispatched",
+  closed: "Closed",
+  on_hold: "On hold",
+};
+
+/** Every project (not just the search matches) as an Excel sheet. */
+async function downloadProjectsExcel(projects: Project[], finance: boolean) {
+  const headers = [
+    "Sr. No.", "Project / Order No.", "Customer", "Customer PO No.", "Phase",
+    "Order Date", "Delivery Date", ...(finance ? ["Budgeted Cost (₹)"] : []), "Created",
+  ];
+  const aoa: (string | number | null)[][] = [headers];
+  projects.forEach((p, i) => {
+    aoa.push([
+      i + 1,
+      p.project_no,
+      p.customer_name ?? "—",
+      p.customer_po_number ?? "—",
+      PHASE_NAME[p.status] ?? p.status,
+      p.order_date ? formatDate(p.order_date) : "—",
+      p.delivery_date ? formatDate(p.delivery_date) : "—",
+      ...(finance ? [p.customer_po_value ?? null] : []),
+      p.created_at ? formatDate(p.created_at) : "—",
+    ]);
+  });
+  const today = new Date().toISOString().slice(0, 10);
+  await downloadSheet({
+    aoa,
+    filename: `Projects-${today}.xlsx`,
+    sheetName: "Projects",
+    colWidths: [7, 40, 40, 24, 14, 14, 14, ...(finance ? [18] : []), 14],
+    numberFormats: finance ? { 0: "0", 7: "#,##0" } : { 0: "0" },
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Phase configuration
@@ -67,6 +108,7 @@ type Project = {
   delivery_date: string | null;
   customer_po_number: string | null;
   customer_po_value: number | null;
+  created_at?: string | null;
 };
 
 type Customer = { id: string; name: string };
@@ -80,6 +122,7 @@ export function ProjectsList({
   customers,
   canWrite,
   canSeeFinancials,
+  canDownload = false,
   upsertAction,
   deleteAction,
 }: {
@@ -87,9 +130,11 @@ export function ProjectsList({
   customers: Customer[];
   canWrite: boolean;
   canSeeFinancials: boolean;
+  canDownload?: boolean;
   upsertAction: (fd: FormData) => Promise<ActionResult>;
   deleteAction: (fd: FormData) => Promise<ActionResult>;
 }) {
+  const [exporting, setExporting] = React.useState(false);
   const router = useRouter();
   const [query, setQuery] = React.useState("");
   const [creating, setCreating] = React.useState(false);
@@ -102,7 +147,8 @@ export function ProjectsList({
     const q = query.toLowerCase();
     return (
       p.project_no.toLowerCase().includes(q) ||
-      (p.customer_name ?? "").toLowerCase().includes(q)
+      (p.customer_name ?? "").toLowerCase().includes(q) ||
+      (p.customer_po_number ?? "").toLowerCase().includes(q)
     );
   });
 
@@ -135,13 +181,26 @@ export function ProjectsList({
         <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
           <Input
-            placeholder="Search projects or customers…"
+            placeholder="Search projects, customers or PO no.…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="pl-8"
           />
         </div>
         <p className="text-sm text-muted-foreground">{filtered.length} of {projects.length}</p>
+        {canDownload && (
+          <Button
+            variant="outline"
+            loading={exporting}
+            disabled={projects.length === 0}
+            onClick={async () => {
+              setExporting(true);
+              try { await downloadProjectsExcel(projects, canSeeFinancials); } finally { setExporting(false); }
+            }}
+          >
+            <FileSpreadsheet className="size-4" /> Download Excel
+          </Button>
+        )}
         {canWrite && (
           <Button onClick={() => { setError(null); setCreating(true); }}>
             <Plus className="size-4" /> New project
@@ -155,6 +214,7 @@ export function ProjectsList({
           <TableRow>
             <TableHead>Project</TableHead>
             <TableHead>Customer</TableHead>
+            <TableHead>Customer PO No.</TableHead>
             <TableHead>Phase</TableHead>
             <TableHead>Delivery</TableHead>
             {canSeeFinancials && <TableHead>Budgeted Cost</TableHead>}
@@ -164,7 +224,7 @@ export function ProjectsList({
         <TableBody>
           {filtered.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={canSeeFinancials ? 6 : 5} className="py-10 text-center text-muted-foreground">
+              <TableCell colSpan={canSeeFinancials ? 7 : 6} className="py-10 text-center text-muted-foreground">
                 No projects yet.
               </TableCell>
             </TableRow>
@@ -175,6 +235,7 @@ export function ProjectsList({
                 <TableRow key={p.id}>
                   <TableCell className="font-semibold">{p.project_no}</TableCell>
                   <TableCell className="text-muted-foreground">{p.customer_name ?? "—"}</TableCell>
+                  <TableCell className="text-muted-foreground">{p.customer_po_number ?? "—"}</TableCell>
                   <TableCell>
                     <PhaseCell status={p.status} />
                   </TableCell>
