@@ -56,7 +56,7 @@ export default async function InventoryPage() {
     canDownload ? readAll((f, t) => supabase.from("grns").select("id, grn_no").order("id").range(f, t)) : empty,
     canDownload ? readAll((f, t) => supabase.from("po_lines").select("id, project_id, po_id").order("id").range(f, t)) : empty,
     canDownload ? readAll((f, t) => supabase.from("purchase_orders").select("id, po_no, po_date, gst_percent").order("id").range(f, t)) : empty,
-    canDownload ? readAll((f, t) => supabase.from("projects").select("id, project_no").order("id").range(f, t)) : empty,
+    canDownload ? readAll((f, t) => supabase.from("projects").select("id, project_no:project_label").order("id").range(f, t)) : empty,
     getVendors(),
   ]);
 

@@ -57,7 +57,7 @@ export async function getPoRegisterRows(supabase: SupabaseClient, finance: boole
 
   const projectIds = [...new Set(lines.map((l) => l.project_id).filter((v): v is string => !!v))];
   const projects = await readAllIn(projectIds, (chunk, f, t) =>
-    supabase.from("projects").select("id, project_no").in("id", chunk)
+    supabase.from("projects").select("id, project_no:project_label").in("id", chunk)
       .order("id")
       .range(f, t),
   );

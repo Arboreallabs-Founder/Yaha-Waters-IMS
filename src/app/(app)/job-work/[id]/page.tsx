@@ -60,7 +60,7 @@ export default async function JobWorkDetailPage({ params }: { params: Promise<{ 
   }
 
   const project = order.project_id
-    ? await supabase.from("projects").select("project_no, customer_id").eq("id", order.project_id).maybeSingle()
+    ? await supabase.from("projects").select("project_no:project_label, customer_id").eq("id", order.project_id).maybeSingle()
     : { data: null };
   let projectDisplay: string | null = null;
   if (project.data) {

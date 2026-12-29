@@ -265,7 +265,7 @@ export default async function ComponentInventoryPage({ params }: { params: Promi
     ...(movements ?? []).map((m) => m.project_id),
   ].filter(Boolean))];
   const { data: projects } = allProjectIds.length
-    ? await supabase.from("projects").select("id, project_no, customer_id").in("id", allProjectIds)
+    ? await supabase.from("projects").select("id, project_no:project_label, customer_id").in("id", allProjectIds)
     : { data: [] };
   const custName = new Map(customers.map((c) => [c.id, c.name]));
   const projNo = new Map((projects ?? []).map((p) => [p.id, p.project_no]));

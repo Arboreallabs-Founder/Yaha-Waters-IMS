@@ -102,7 +102,7 @@ export default async function PoPrintPage({
   const projectIds = [...new Set((lines ?? []).map((l) => l.project_id).filter(Boolean))] as string[];
   const [{ data: components }, { data: projects }] = await Promise.all([
     componentIds.length ? supabase.from("components").select("id, component_no, name, uom").in("id", componentIds) : Promise.resolve({ data: [] }),
-    projectIds.length ? supabase.from("projects").select("id, project_no").in("id", projectIds) : Promise.resolve({ data: [] }),
+    projectIds.length ? supabase.from("projects").select("id, project_no:project_label").in("id", projectIds) : Promise.resolve({ data: [] }),
   ]);
   const compById = new Map((components ?? []).map((c) => [c.id, c]));
   const projectLabel = projectIds.length

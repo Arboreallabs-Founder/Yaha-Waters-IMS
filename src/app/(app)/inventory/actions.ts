@@ -65,7 +65,7 @@ export async function resolveLot(lotCode: string, projectId: string | null = nul
 
   const [{ data: comp }, { data: proj }] = await Promise.all([
     lot.component_id ? supabase.from("components").select("component_no, name").eq("id", lot.component_id).maybeSingle() : Promise.resolve({ data: null }),
-    lot.project_id ? supabase.from("projects").select("project_no").eq("id", lot.project_id).maybeSingle() : Promise.resolve({ data: null }),
+    lot.project_id ? supabase.from("projects").select("project_no:project_label").eq("id", lot.project_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
 
   return {

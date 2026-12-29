@@ -46,9 +46,9 @@ export default async function LotDetailPage({ params }: { params: Promise<{ id: 
     await Promise.all([
       lot.component_id ? supabase.from("components").select("component_no, name").eq("id", lot.component_id).maybeSingle() : Promise.resolve({ data: null }),
       lot.vendor_id ? supabase.from("vendors").select("name").eq("id", lot.vendor_id).maybeSingle() : Promise.resolve({ data: null }),
-      lot.project_id ? supabase.from("projects").select("project_no, customer_id").eq("id", lot.project_id).maybeSingle() : Promise.resolve({ data: null }),
+      lot.project_id ? supabase.from("projects").select("project_no:project_label, customer_id").eq("id", lot.project_id).maybeSingle() : Promise.resolve({ data: null }),
       supabase.from("stock_movements").select("*").eq("lot_id", id).order("performed_at", { ascending: false }),
-      supabase.from("projects").select("id, project_no, customer_id").order("project_no"),
+      supabase.from("projects").select("id, project_no:project_label, customer_id").order("project_no"),
       lot.parent_lot_id ? supabase.from("inventory_lots").select("id, lot_code").eq("id", lot.parent_lot_id).maybeSingle() : Promise.resolve({ data: null }),
       getCustomers(),
       lot.source_lot_id ? supabase.from("inventory_lots").select("id, lot_code").eq("id", lot.source_lot_id).maybeSingle() : Promise.resolve({ data: null }),

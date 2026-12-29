@@ -18,6 +18,7 @@ import { formatINR, formatDate } from "@/lib/utils";
 import { cn } from "@/lib/utils";
 import type { ActionResult } from "@/lib/server/crud";
 import { downloadSheet } from "@/lib/xlsx-format";
+import { PROJECT_COMPANIES, isMissingPoNo, projectDetailsError } from "@/lib/project-rules";
 
 const PHASE_NAME: Record<string, string> = {
   planning: "Planning",
@@ -32,7 +33,7 @@ const PHASE_NAME: Record<string, string> = {
 /** Every project (not just the search matches) as an Excel sheet. */
 async function downloadProjectsExcel(projects: Project[], finance: boolean) {
   const headers = [
-    "Sr. No.", "Project / Order No.", "Customer", "Customer PO No.", "Phase",
+    "Sr. No.", "Project / Order No.", "Project Name", "Customer", "Customer PO No.", "Phase",
     "Order Date", "Delivery Date", ...(finance ? ["Budgeted Cost (₹)"] : []), "Created",
   ];
   const aoa: (string | number | null)[][] = [headers];
@@ -40,6 +41,7 @@ async function downloadProjectsExcel(projects: Project[], finance: boolean) {
     aoa.push([
       i + 1,
       p.project_no,
+      p.project_name ?? "—",
       p.customer_name ?? "—",
       p.customer_po_number ?? "—",
       PHASE_NAME[p.status] ?? p.status,
@@ -54,8 +56,8 @@ async function downloadProjectsExcel(projects: Project[], finance: boolean) {
     aoa,
     filename: `Projects-${today}.xlsx`,
     sheetName: "Projects",
-    colWidths: [7, 40, 40, 24, 14, 14, 14, ...(finance ? [18] : []), 14],
-    numberFormats: finance ? { 0: "0", 7: "#,##0" } : { 0: "0" },
+    colWidths: [7, 40, 40, 40, 24, 14, 14, 14, ...(finance ? [18] : []), 14],
+    numberFormats: finance ? { 0: "0", 8: "#,##0" } : { 0: "0" },
   });
 }
 
@@ -101,6 +103,10 @@ const ALL_STATUSES = [...PHASES, "on_hold"] as const;
 type Project = {
   id: string;
   project_no: string;
+  project_name: string | null;
+  /** null = created before automatic numbers. */
+  company: string | null;
+  is_internal: boolean;
   customer_id: string | null;
   customer_name: string | null;
   status: string;
@@ -123,6 +129,7 @@ export function ProjectsList({
   canWrite,
   canSeeFinancials,
   canDownload = false,
+  canMarkInternal,
   upsertAction,
   deleteAction,
 }: {
@@ -131,6 +138,8 @@ export function ProjectsList({
   canWrite: boolean;
   canSeeFinancials: boolean;
   canDownload?: boolean;
+  /** Full Admin: may mark a project as internal (no customer PO no. or dates needed). */
+  canMarkInternal: boolean;
   upsertAction: (fd: FormData) => Promise<ActionResult>;
   deleteAction: (fd: FormData) => Promise<ActionResult>;
 }) {
@@ -147,6 +156,7 @@ export function ProjectsList({
     const q = query.toLowerCase();
     return (
       p.project_no.toLowerCase().includes(q) ||
+      (p.project_name ?? "").toLowerCase().includes(q) ||
       (p.customer_name ?? "").toLowerCase().includes(q) ||
       (p.customer_po_number ?? "").toLowerCase().includes(q)
     );
@@ -156,11 +166,29 @@ export function ProjectsList({
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const text = (name: string) => String(fd.get(name) ?? "").trim() || null;
+    const problem = projectDetailsError({
+      isNew: !editing,
+      company: editing ? editing.company : text("company"),
+      project_name: text("project_name"),
+      customer_po_number: text("customer_po_number"),
+      order_date: text("order_date"),
+      delivery_date: text("delivery_date"),
+      is_internal: canMarkInternal ? fd.get("is_internal") === "on" : !!editing?.is_internal,
+    });
+    if (problem) { setError(problem); return; }
     setPending(true);
     setError(null);
-    const res = await upsertAction(new FormData(e.currentTarget));
-    setPending(false);
-    if (res?.error) { setError(res.error); return; }
+    try {
+      const res = await upsertAction(fd);
+      if (res?.error) { setError(res.error); return; }
+    } catch {
+      setError("Couldn't save. Check your internet connection, then look in the list before trying again.");
+      return;
+    } finally {
+      setPending(false);
+    }
     close();
     router.refresh();
   }
@@ -233,7 +261,11 @@ export function ProjectsList({
               const action = PHASE_ACTION[p.status] ?? PHASE_ACTION.planning;
               return (
                 <TableRow key={p.id}>
-                  <TableCell className="font-semibold">{p.project_no}</TableCell>
+                  <TableCell className="font-semibold">
+                    {p.project_no}
+                    {p.is_internal && <Badge variant="secondary" className="ml-2">Internal</Badge>}
+                    {p.project_name && <span className="block text-sm font-normal text-muted-foreground">{p.project_name}</span>}
+                  </TableCell>
                   <TableCell className="text-muted-foreground">{p.customer_name ?? "—"}</TableCell>
                   <TableCell className="text-muted-foreground">{p.customer_po_number ?? "—"}</TableCell>
                   <TableCell>
@@ -289,6 +321,7 @@ export function ProjectsList({
           initial={editing}
           customers={customers}
           canSeeFinancials={canSeeFinancials}
+          canMarkInternal={canMarkInternal}
           error={error}
           pending={pending}
           onSubmit={onSubmit}
@@ -361,6 +394,7 @@ function ProjectForm({
   initial,
   customers,
   canSeeFinancials,
+  canMarkInternal,
   error,
   pending,
   onSubmit,
@@ -369,20 +403,53 @@ function ProjectForm({
   initial: Project | null;
   customers: Customer[];
   canSeeFinancials: boolean;
+  canMarkInternal: boolean;
   error: string | null;
   pending: boolean;
   onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
   const customerItems = React.useMemo(() => customers.map((c) => ({ value: c.id, label: c.name })), [customers]);
+  const [company, setCompany] = React.useState("");
+  const [internal, setInternal] = React.useState(!!initial?.is_internal);
+  const [orderDate, setOrderDate] = React.useState(initial?.order_date ?? "");
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       {initial && <input type="hidden" name="id" value={initial.id} />}
 
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Project / Order No." required className="col-span-2">
-          <Input name="project_no" required defaultValue={initial?.project_no ?? ""} placeholder="YWS-001" />
+        {!initial && (
+          <Field label="Company" required>
+            <Select name="company" required value={company} onChange={(e) => setCompany(e.target.value)}>
+              <option value="">— choose —</option>
+              {PROJECT_COMPANIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </Select>
+          </Field>
+        )}
+        <Field label="Project No." className={initial ? "col-span-2" : undefined}>
+          <p className="flex min-h-9 items-center rounded-md bg-muted px-3 py-1 text-sm text-muted-foreground">
+            {initial ? initial.project_no : company ? `${company}/${new Date().getFullYear()}/… given on saving` : "Given on saving"}
+          </p>
         </Field>
+
+        <Field label="Project Name" required={!initial || !!initial.company} className="col-span-2">
+          <Input
+            name="project_name"
+            required={!initial || !!initial.company}
+            defaultValue={initial?.project_name ?? ""}
+            placeholder={initial && !initial.company ? "optional" : "e.g. VTL PH2 TAG1 - TRITON 60000"}
+          />
+        </Field>
+
+        {canMarkInternal ? (
+          <label className="col-span-2 flex w-fit cursor-pointer items-center gap-2 text-sm">
+            <input type="checkbox" name="is_internal" className="size-4 rounded border-input" checked={internal} onChange={(e) => setInternal(e.target.checked)} />
+            <span className="font-medium">Internal project</span>
+            <span className="text-muted-foreground">— no customer PO no. or dates needed</span>
+          </label>
+        ) : internal ? (
+          <p className="col-span-2 text-sm text-muted-foreground">Internal project — no customer PO no. or dates needed.</p>
+        ) : null}
 
         <Field label="Customer" className="col-span-2">
           <Combobox items={customerItems} defaultValue={initial?.customer_id ?? ""} name="customer_id" placeholder="— none —" />
@@ -396,8 +463,13 @@ function ProjectForm({
           </Field>
         )}
 
-        <Field label="Customer PO No.">
-          <Input name="customer_po_number" defaultValue={initial?.customer_po_number ?? ""} />
+        <Field label="Customer PO No." required={!internal}>
+          <Input
+            name="customer_po_number"
+            required={!internal}
+            // An old "NA" or "00" is cleared so the real number gets typed in.
+            defaultValue={!internal && isMissingPoNo(initial?.customer_po_number) ? "" : initial?.customer_po_number ?? ""}
+          />
         </Field>
 
         {canSeeFinancials && (
@@ -406,12 +478,12 @@ function ProjectForm({
           </Field>
         )}
 
-        <Field label="Order date">
-          <Input name="order_date" type="date" defaultValue={initial?.order_date ?? ""} />
+        <Field label="Order date" required={!internal}>
+          <Input name="order_date" type="date" required={!internal} value={orderDate} onChange={(e) => setOrderDate(e.target.value)} />
         </Field>
 
-        <Field label="Delivery date">
-          <Input name="delivery_date" type="date" defaultValue={initial?.delivery_date ?? ""} />
+        <Field label="Delivery date" required={!internal}>
+          <Input name="delivery_date" type="date" required={!internal} min={orderDate || undefined} defaultValue={initial?.delivery_date ?? ""} />
         </Field>
       </div>
 

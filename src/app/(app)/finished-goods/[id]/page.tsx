@@ -26,7 +26,7 @@ export default async function FinishedGoodPage({ params }: { params: Promise<{ i
   if (!fg) notFound();
 
   const [{ data: project }, { data: product }, { data: dispatch }, { data: lines }] = await Promise.all([
-    fg.project_id ? supabase.from("projects").select("id, project_no").eq("id", fg.project_id).maybeSingle() : Promise.resolve({ data: null }),
+    fg.project_id ? supabase.from("projects").select("id, project_no:project_label").eq("id", fg.project_id).maybeSingle() : Promise.resolve({ data: null }),
     fg.product_id ? supabase.from("products").select("sku_code, model_name").eq("id", fg.product_id).maybeSingle() : Promise.resolve({ data: null }),
     fg.dispatch_id
       ? supabase.from("dispatches").select("dispatch_no, dispatch_date, challan_no, vehicle_no").eq("id", fg.dispatch_id).maybeSingle()

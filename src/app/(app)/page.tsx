@@ -27,7 +27,7 @@ export default async function DashboardPage() {
       supabase.from("v_min_stock_shortfall").select("*", { count: "exact", head: true }),
       supabase.from("v_project_costing").select("*"),
       finance ? shelfStockByStatus(supabase) : Promise.resolve(null),
-      supabase.from("projects").select("id, project_no, customer_id"),
+      supabase.from("projects").select("id, project_no:project_label, customer_id"),
       getCustomers(),
     ]);
 
@@ -41,8 +41,8 @@ export default async function DashboardPage() {
   const wipValue = finance ? (costingRes.data ?? []).reduce((s, r) => s + Number(r.wip_value ?? 0), 0) : null;
   const dispatchedValue = finance ? (costingRes.data ?? []).reduce((s, r) => s + Number(r.dispatched_value ?? 0), 0) : null;
 
-  const labelFor = (projectId: string, projectNo?: string | null) => {
-    const no = projectNo ?? projectNoById.get(projectId) ?? "—";
+  const labelFor = (projectId: string) => {
+    const no = projectNoById.get(projectId) ?? "—";
     return projectLabel({ project_no: no, customer_name: custName.get(custIdByProject.get(projectId) ?? "") ?? null });
   };
   const projectNoById = new Map((projectsRes.data ?? []).map((p) => [p.id, p.project_no]));
@@ -50,7 +50,7 @@ export default async function DashboardPage() {
   const valueByProject = (key: "wip_value" | "dispatched_value"): ProjectValue[] =>
     (costingRes.data ?? [])
       .filter((r) => r.project_id && Number(r[key] ?? 0) > 0.5)
-      .map((r) => ({ projectId: r.project_id!, label: labelFor(r.project_id!, r.project_no), value: Number(r[key]) }))
+      .map((r) => ({ projectId: r.project_id!, label: labelFor(r.project_id!), value: Number(r[key]) }))
       .sort(byValueDesc);
   const wipByProject = valueByProject("wip_value");
   const dispatchedByProject = valueByProject("dispatched_value");
@@ -140,7 +140,7 @@ export default async function DashboardPage() {
                   {costingRows.map((r) => (
                     <TableRow key={r.project_id}>
                       <TableCell className="font-medium">
-                        <Link href={`/projects/${r.project_id}`} className="text-primary hover:underline">{r.project_no}</Link>
+                        <Link href={`/projects/${r.project_id}`} className="text-primary hover:underline">{projectNoById.get(r.project_id) ?? r.project_no}</Link>
                         {custName.get(custIdByProject.get(r.project_id) ?? "") && (
                           <span className="ml-1 text-xs font-normal text-muted-foreground">— {custName.get(custIdByProject.get(r.project_id) ?? "")}</span>
                         )}

@@ -3151,6 +3151,7 @@ export type Database = {
         Row: {
           bom_not_needed: boolean
           bom_policy: string
+          company: string | null
           created_at: string
           created_by: string | null
           customer_id: string | null
@@ -3159,7 +3160,10 @@ export type Database = {
           delivery_date: string | null
           dispatch_date: string | null
           id: string
+          is_internal: boolean
           order_date: string | null
+          project_label: string | null
+          project_name: string | null
           project_no: string
           status: Database["public"]["Enums"]["project_status"]
           updated_at: string | null
@@ -3167,6 +3171,7 @@ export type Database = {
         Insert: {
           bom_not_needed?: boolean
           bom_policy?: string
+          company?: string | null
           created_at?: string
           created_by?: string | null
           customer_id?: string | null
@@ -3175,7 +3180,10 @@ export type Database = {
           delivery_date?: string | null
           dispatch_date?: string | null
           id?: string
+          is_internal?: boolean
           order_date?: string | null
+          project_label?: never
+          project_name?: string | null
           project_no: string
           status?: Database["public"]["Enums"]["project_status"]
           updated_at?: string | null
@@ -3183,6 +3191,7 @@ export type Database = {
         Update: {
           bom_not_needed?: boolean
           bom_policy?: string
+          company?: string | null
           created_at?: string
           created_by?: string | null
           customer_id?: string | null
@@ -3191,7 +3200,10 @@ export type Database = {
           delivery_date?: string | null
           dispatch_date?: string | null
           id?: string
+          is_internal?: boolean
           order_date?: string | null
+          project_label?: never
+          project_name?: string | null
           project_no?: string
           status?: Database["public"]["Enums"]["project_status"]
           updated_at?: string | null

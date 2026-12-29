@@ -66,7 +66,7 @@ export async function PoDetail({ id, scope }: { id: string; scope: "normal" | "c
       supabase.from("po_lines").select("*").eq("po_id", id).order("created_at"),
       getComponents(finance),
       getVendors(),
-      supabase.from("projects").select("id, project_no, customer_id").order("project_no"),
+      supabase.from("projects").select("id, project_no:project_label, customer_id").order("project_no"),
       readAll((f, t) => supabase.from("vendor_components").select(finance ? "component_id, price, vendor_id" : "component_id, vendor_id").order("vendor_id").order("component_id").range(f, t).returns<{ component_id: string; vendor_id: string; price?: number | null }[]>()),
       getCustomers(),
       finance ? readAll((f, t) => supabase.from("v_last_component_rate").select("component_id, rate").order("component_id").range(f, t)) : Promise.resolve([] as { component_id: string | null; rate: number | null }[]),

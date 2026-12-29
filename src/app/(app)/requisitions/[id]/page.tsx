@@ -27,7 +27,7 @@ export default async function RequisitionDetailPage({ params }: { params: Promis
     supabase.from("requisition_lines").select("*").eq("requisition_id", id).order("created_at"),
     readAll((f, t) => supabase.from("components").select("id, component_no, name").order("component_no").order("id").range(f, t)),
     req.project_id
-      ? supabase.from("projects").select("project_no").eq("id", req.project_id).maybeSingle()
+      ? supabase.from("projects").select("project_no:project_label").eq("id", req.project_id).maybeSingle()
       : Promise.resolve({ data: null }),
     supabase
       .from("stock_movements")

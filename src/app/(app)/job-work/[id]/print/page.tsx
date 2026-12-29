@@ -84,7 +84,7 @@ export default async function JwPrintPage({ params }: { params: Promise<{ id: st
     componentIds.length ? supabase.from("components").select("id, component_no, name, uom, jw_rate").in("id", componentIds) : Promise.resolve({ data: [] }),
     rawLotIds.length ? supabase.from("inventory_lots").select("id, lot_code").in("id", rawLotIds) : Promise.resolve({ data: [] }),
     order.project_id
-      ? supabase.from("projects").select("project_no").eq("id", order.project_id).maybeSingle()
+      ? supabase.from("projects").select("project_no:project_label").eq("id", order.project_id).maybeSingle()
       : Promise.resolve({ data: null }),
   ]);
   const compById = new Map((components ?? []).map((c) => [c.id, c]));

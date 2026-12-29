@@ -426,7 +426,7 @@ export default async function ProjectReportsPage({ params }: { params: Promise<{
       <Link href={`/projects/${id}`} className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" /> Back to project
       </Link>
-      <PageHeader title={`${project.project_no} — Reports`} description="Downloadable exports for procurement follow-up and accounts reconciliation." />
+      <PageHeader title={`${project.project_label} — Reports`} description="Downloadable exports for procurement follow-up and accounts reconciliation." />
 
       <CollapsibleSection id="bom" title="Approved BOM" defaultOpen>
         <Card>

@@ -263,7 +263,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
   // Wave 4 (needs wave 3's otherProjectIds). otherCustomers is no longer its
   // own query — reuses wave 1's full customer list.
   const { data: otherProjects } = otherProjectIds.length
-    ? await supabase.from("projects").select("id, project_no, customer_id").in("id", otherProjectIds)
+    ? await supabase.from("projects").select("id, project_no:project_label, customer_id").in("id", otherProjectIds)
     : { data: [] };
   const otherCustName = new Map((customersAll ?? []).map((c) => [c.id, c.name]));
   const otherProjectNo = new Map((otherProjects ?? []).map((p) => [
@@ -488,7 +488,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
         <ArrowLeft className="size-4" /> All projects
       </Link>
       <PageHeader
-        title={project.project_no}
+        title={project.project_label}
         description={customer?.name ?? undefined}
         action={
           <div className="flex items-center gap-3">

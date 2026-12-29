@@ -67,7 +67,7 @@ export default async function GrnDetailPage({ params }: { params: Promise<{ id: 
     await Promise.all([
       supabase.from("grn_lines").select("*").eq("grn_id", id).order("created_at"),
       readAll((f, t) => supabase.from("components").select("id, component_no, name, quantity_type, tracking_mode, inspection_template_id").order("component_no").order("id").range(f, t)),
-      supabase.from("projects").select("id, project_no").order("project_no"),
+      supabase.from("projects").select("id, project_no:project_label").order("project_no"),
       grn.vendor_id ? supabase.from("vendors").select("name").eq("id", grn.vendor_id).maybeSingle() : Promise.resolve({ data: null }),
       // All open PO lines system-wide for component lookup
       supabase

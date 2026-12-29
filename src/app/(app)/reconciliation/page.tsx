@@ -40,7 +40,7 @@ export default async function ReconciliationPage() {
     supabase.from("v_missing_po").select("*"),
     supabase.from("v_stale_stock").select("*").order("age_days", { ascending: false }),
     supabase.from("v_po_overdue").select("*").order("days_overdue", { ascending: false }),
-    supabase.from("projects").select("id, project_no, customer_id"),
+    supabase.from("projects").select("id, project_no:project_label, customer_id"),
     readAll((f, t) => supabase.from("components").select("id, component_no, name, raw_supplier_id").order("id").range(f, t)),
     getCustomers(),
     readAll((f, t) => supabase.from("v_min_stock_shortfall").select("*").order("component_no").order("component_id").range(f, t)),

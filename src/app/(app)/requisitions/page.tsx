@@ -9,7 +9,7 @@ export default async function RequisitionsPage() {
   const supabase = await createClient();
   const [{ data: reqs }, { data: projects }, { data: lines }, customers] = await Promise.all([
     supabase.from("requisitions").select("*").order("created_at", { ascending: false }),
-    supabase.from("projects").select("id, project_no, customer_id").order("project_no"),
+    supabase.from("projects").select("id, project_no:project_label, customer_id").order("project_no"),
     supabase.from("requisition_lines").select("requisition_id"),
     getCustomers(),
   ]);

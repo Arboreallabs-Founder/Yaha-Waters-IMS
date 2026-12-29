@@ -311,7 +311,7 @@ async function notify(
 ) {
   const to = [...new Set(recipients)].filter((r) => r && r !== actorId);
   if (to.length === 0) return;
-  const { data: project } = await supabase.from("projects").select("project_no").eq("id", project_id).maybeSingle();
+  const { data: project } = await supabase.from("projects").select("project_no:project_label").eq("id", project_id).maybeSingle();
   const text = message(project?.project_no ?? "a project");
   await supabase.from("notifications").insert(
     to.map((recipient_id) => ({ type, project_id, message: text, link_path: `/projects/${project_id}#bom`, created_by: actorId, recipient_id })),
