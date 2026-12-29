@@ -97,6 +97,51 @@ export type Database = {
           },
         ]
       }
+      bom_approved_versions: {
+        Row: {
+          approved_at: string
+          approved_by: string | null
+          bom_id: string
+          created_at: string
+          id: string
+          lines: Json
+          version_no: number
+        }
+        Insert: {
+          approved_at: string
+          approved_by?: string | null
+          bom_id: string
+          created_at?: string
+          id?: string
+          lines?: Json
+          version_no: number
+        }
+        Update: {
+          approved_at?: string
+          approved_by?: string | null
+          bom_id?: string
+          created_at?: string
+          id?: string
+          lines?: Json
+          version_no?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bom_approved_versions_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bom_approved_versions_bom_id_fkey"
+            columns: ["bom_id"]
+            isOneToOne: false
+            referencedRelation: "boms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bom_lines: {
         Row: {
           bom_id: string

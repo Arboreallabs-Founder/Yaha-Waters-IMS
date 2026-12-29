@@ -12,6 +12,7 @@ import { FileSpreadsheet } from "lucide-react";
 import { formatDate, formatINR, projectLabel } from "@/lib/utils";
 import { LineItemEditor, type VariantParam } from "./line-item-editor";
 import { BomPanel } from "./bom-panel";
+import { diffBom, type BomReview, type SavedBomLine } from "@/lib/bom-diff";
 import { IssuedPanel } from "./issued-panel";
 import { DispatchedPanel, type DispatchRow } from "./dispatched-panel";
 import { StockStatusPanel, type StockStatusRow } from "./stock-status-panel";
@@ -156,10 +157,12 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
   const myJwOrderIds = (myJwOrders ?? []).map((o) => o.id);
   const openJwOrderIds = new Set((myJwOrders ?? []).filter((o) => o.status === "sent" || o.status === "partial").map((o) => o.id));
 
-  // Wave 2 (parallel, needs wave 1's bom.id / myJwOrderIds) — these two
+  // Wave 2 (parallel, needs wave 1's bom.id / myJwOrderIds) — these
   // queries don't depend on each other, only on wave 1's results.
+  // A BOM up for approval again: the approver sees what changed since the version last approved.
+  const reviewingAgain = !!bom && bom.status === "pending_approval" && !!bom.first_approved_at && canApproveBom(profile);
   const bomPeopleIds = [bom?.approved_by, bom?.submitted_by].filter((v): v is string => !!v);
-  const [{ data: rawBomLines }, { data: myJwLines }, { data: bomPeople }] = await Promise.all([
+  const [{ data: rawBomLines }, { data: myJwLines }, { data: bomPeople }, { data: lastApproved }] = await Promise.all([
     bom
       ? supabase.from("bom_lines").select("id, component_id, required_qty, source, note").eq("bom_id", bom.id).order("source")
       : Promise.resolve({ data: null }),
@@ -169,6 +172,15 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
     bomPeopleIds.length
       ? supabase.from("profiles").select("id, full_name").in("id", bomPeopleIds)
       : Promise.resolve({ data: [] }),
+    reviewingAgain
+      ? supabase
+          .from("bom_approved_versions")
+          .select("approved_at, lines, approver:profiles!bom_approved_versions_approved_by_fkey(full_name)")
+          .eq("bom_id", bom!.id)
+          .order("version_no", { ascending: false })
+          .limit(1)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
   const personName = new Map((bomPeople ?? []).map((u) => [u.id, u.full_name ?? "—"]));
 
@@ -381,6 +393,13 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
   );
   const withRaw = (cid: string | null, label: string) => (cid && rawOnlyComponentIds.has(cid) ? `${label} (raw)` : label);
   bomLines = bomLines.map((l) => ({ ...l, component_label: withRaw(l.component_id, l.component_label) }));
+  const bomReview: BomReview | null = lastApproved
+    ? {
+        approved_at: lastApproved.approved_at,
+        approved_by_name: (lastApproved.approver as unknown as { full_name: string | null } | null)?.full_name ?? null,
+        ...diffBom(lastApproved.lines as unknown as SavedBomLine[], bomLines, componentLabel),
+      }
+    : null;
   shortfallRows = shortfallRows.map((r) => ({ ...r, component_label: withRaw(r.component_id, r.component_label) }));
 
   // ---- Raise PO for selected shortfall: each short component's default supplier
@@ -550,6 +569,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
                   review_note: bom.review_note,
                 } : null}
                 lines={bomLines}
+                review={bomReview}
                 components={components ?? []}
                 canWrite={canWrite}
                 canApprove={canApproveBom(profile)}
