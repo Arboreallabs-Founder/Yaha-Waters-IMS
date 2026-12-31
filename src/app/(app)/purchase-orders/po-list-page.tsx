@@ -16,6 +16,7 @@ import { DocumentSignButton } from "@/components/document-sign-button";
 import { getPoRegisterRows } from "@/lib/po-register-data";
 import { readAll } from "@/lib/server/read-all";
 import { signPo, backfillPoSignature } from "./actions";
+import { RejectPoButton } from "./[id]/reject-po-button";
 import { getPoPreviousRates, priceIncreasesByPo } from "@/lib/server/po-previous-rates";
 import { rateUnit } from "@/lib/price-increase";
 import { PriceIncreaseNotice, type PriceIncreaseItem } from "@/components/price-increase-notice";
@@ -52,7 +53,7 @@ export async function PoListPage({ scope, tab }: { scope: PoScope; tab: string }
     readAll((f, t) => supabase.from("purchase_orders").select("id").eq("status", "pending_signature").order("id").range(f, t)),
     supabase.from("approval_rights").select("user_id").eq("document_type", "po").eq("approver_order", 2),
     profile ? supabase.from("signatures").select("id, label, method, image_data_url, is_default").eq("user_id", profile.id).order("is_default", { ascending: false }) : Promise.resolve({ data: [] }),
-    readAll((f, t) => supabase.from("purchase_orders").select("id, po_no, vendor_id, status, created_by, created_at").is("superseded_by", null).order("id").range(f, t)),
+    readAll((f, t) => supabase.from("purchase_orders").select("id, po_no, vendor_id, status, created_by, created_at, rejected_at").is("superseded_by", null).order("id").range(f, t)),
     supabase.from("approval_rights").select("approver_order, user_id").eq("document_type", "po"),
     // Over 1,000 PO signatures exist; a single read silently dropped the rest.
     readAll((f, t) => supabase.from("document_signatures").select("document_id, slot").eq("document_type", "po").order("document_id").order("slot").range(f, t)),
@@ -69,7 +70,8 @@ export async function PoListPage({ scope, tab }: { scope: PoScope; tab: string }
   // Every PO whose next unsigned slot belongs to this user — theirs alone, and
   // only once the slot before it has been signed. Superseded revisions are
   // excluded: they are dead history and can never be printed anyway.
-  const scopedLivePos = (livePos ?? []).filter((p) => inScope(p.id));
+  // A rejected revision is a cancelled record, never waiting on anyone.
+  const scopedLivePos = (livePos ?? []).filter((p) => inScope(p.id) && !(p.status === "cancelled" && p.rejected_at));
   const signingStates = computeSigningStates(
     scopedLivePos.map((p) => ({ id: p.id, created_by: p.created_by })),
     poRights ?? [],
@@ -204,6 +206,14 @@ async function AllPosTab({
   return <AllPosTable pos={rows} finance={finance} canDownload={canDownload} poRegisterRows={poRegisterRows} basePath={basePath} />;
 }
 
+/** Revision id → the po_no of the version it replaced (what a rejection restores). */
+async function previousPoNoByRevision(ids: string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const supabase = await createClient();
+  const { data } = await supabase.from("purchase_orders").select("po_no, superseded_by").in("superseded_by", ids);
+  return new Map((data ?? []).filter((r) => r.superseded_by).map((r) => [r.superseded_by as string, r.po_no]));
+}
+
 type SignRow = {
   id: string; po_no: string; vendor_id: string | null;
   status: string; created_at: string | null;
@@ -232,7 +242,17 @@ async function NeedsMySignatureTab({
 }) {
   const vendorName = new Map(vendors.map((v) => [v.id, v.name]));
   const inProgressIds = rows.filter((po) => ["draft", "pending_signature"].includes(po.status)).map((po) => po.id);
-  const increases = await getPriceIncreaseItems(inProgressIds, finance);
+  const [increases, previousPoNo] = await Promise.all([
+    getPriceIncreaseItems(inProgressIds, finance),
+    previousPoNoByRevision(inProgressIds),
+  ]);
+  // Draft rows here are the creator's own (slot 1): a revision can be
+  // discarded. Pending rows are an approver's turn: reject.
+  const rejectFor = (po: SignRow) => {
+    const prev = previousPoNo.get(po.id);
+    const mode = po.status === "pending_signature" ? (prev ? "reject" : "sendBack") : po.status === "draft" && prev ? "discard" : null;
+    return mode ? <RejectPoButton poId={po.id} poNo={po.po_no} mode={mode} previousPoNo={prev} basePath={basePath} size="sm" /> : null;
+  };
 
   if (rows.length === 0) {
     return <p className="py-8 text-center text-muted-foreground">Nothing is waiting on your signature.</p>;
@@ -269,18 +289,21 @@ async function NeedsMySignatureTab({
                   </TableCell>
                   <TableCell className="text-muted-foreground">{formatDate(po.created_at)}</TableCell>
                   <TableCell className="text-right">
-                    <DocumentSignButton
-                      documentId={po.id}
-                      signatures={mySignatures}
-                      signAction={isBackfill ? backfillPoSignature : signPo}
-                      warning={signWarning(increases.get(po.id))}
-                      label={isBackfill ? "Sign (for the record)" : "Sign"}
-                      description={
-                        isBackfill
-                          ? "This PO already moved on before digital signatures existed — add yours for the record. It won't change its status."
-                          : "Your signature moves this PO forward."
-                      }
-                    />
+                    <div className="flex items-center justify-end gap-2">
+                      {rejectFor(po)}
+                      <DocumentSignButton
+                        documentId={po.id}
+                        signatures={mySignatures}
+                        signAction={isBackfill ? backfillPoSignature : signPo}
+                        warning={signWarning(increases.get(po.id))}
+                        label={isBackfill ? "Sign (for the record)" : "Sign"}
+                        description={
+                          isBackfill
+                            ? "This PO already moved on before digital signatures existed — add yours for the record. It won't change its status."
+                            : "Your signature moves this PO forward."
+                        }
+                      />
+                    </div>
                   </TableCell>
                 </TableRow>
               );
@@ -299,18 +322,21 @@ async function NeedsMySignatureTab({
               badge={<Badge variant={isBackfill ? "outline" : "secondary"}>{po.status}</Badge>}
               fields={[{ label: "Vendor", value: po.vendor_id ? vendorName.get(po.vendor_id) ?? "—" : "—" }]}
               actions={
-                <DocumentSignButton
-                  documentId={po.id}
-                  signatures={mySignatures}
-                  signAction={isBackfill ? backfillPoSignature : signPo}
-                  warning={signWarning(increases.get(po.id))}
-                  label={isBackfill ? "Sign (for the record)" : "Sign"}
-                  description={
-                    isBackfill
-                      ? "This PO already moved on before digital signatures existed — add yours for the record. It won't change its status."
-                      : "Your signature moves this PO forward."
-                  }
-                />
+                <div className="flex items-center gap-2">
+                  {rejectFor(po)}
+                  <DocumentSignButton
+                    documentId={po.id}
+                    signatures={mySignatures}
+                    signAction={isBackfill ? backfillPoSignature : signPo}
+                    warning={signWarning(increases.get(po.id))}
+                    label={isBackfill ? "Sign (for the record)" : "Sign"}
+                    description={
+                      isBackfill
+                        ? "This PO already moved on before digital signatures existed — add yours for the record. It won't change its status."
+                        : "Your signature moves this PO forward."
+                    }
+                  />
+                </div>
               }
             />
           );
@@ -336,7 +362,10 @@ async function ApprovalsTab({
     ? await supabase.from("vendors").select("id, name").in("id", sigVendorIds)
     : { data: [] };
   const sigVendorName = new Map((sigVendors ?? []).map((v) => [v.id, v.name]));
-  const increases = await getPriceIncreaseItems(awaitingSignature.map((po) => po.id), finance);
+  const [increases, previousPoNo] = await Promise.all([
+    getPriceIncreaseItems(awaitingSignature.map((po) => po.id), finance),
+    previousPoNoByRevision(awaitingSignature.map((po) => po.id)),
+  ]);
 
   const { data: allPending } = await supabase
     .from("po_lines")
@@ -383,7 +412,7 @@ async function ApprovalsTab({
               <TableHead>PO</TableHead>
               <TableHead>Vendor</TableHead>
               <TableHead>Sent to you</TableHead>
-              <TableHead className="w-40 text-right">Actions</TableHead>
+              <TableHead className="w-56 text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -399,7 +428,10 @@ async function ApprovalsTab({
                   <TableCell>{po.vendor_id ? sigVendorName.get(po.vendor_id) ?? "—" : "—"}</TableCell>
                   <TableCell className="text-muted-foreground">{formatDate(po.created_at)}</TableCell>
                   <TableCell className="text-right">
-                    <DocumentSignButton documentId={po.id} signatures={mySignatures} signAction={signPo} label="Sign" description="Your signature is required to send this PO." warning={signWarning(increases.get(po.id))} />
+                    <div className="flex items-center justify-end gap-2">
+                      <RejectPoButton poId={po.id} poNo={po.po_no} mode={previousPoNo.has(po.id) ? "reject" : "sendBack"} previousPoNo={previousPoNo.get(po.id)} basePath={basePath} size="sm" />
+                      <DocumentSignButton documentId={po.id} signatures={mySignatures} signAction={signPo} label="Sign" description="Your signature is required to send this PO." warning={signWarning(increases.get(po.id))} />
+                    </div>
                   </TableCell>
                 </TableRow>
               ))
@@ -419,7 +451,7 @@ async function ApprovalsTab({
               <TableHead>Rate</TableHead>
               <TableHead>Raised by</TableHead>
               <TableHead>Raised</TableHead>
-              <TableHead className="w-40 text-right">Actions</TableHead>
+              <TableHead className="w-56 text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

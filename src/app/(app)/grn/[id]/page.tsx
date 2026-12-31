@@ -69,11 +69,13 @@ export default async function GrnDetailPage({ params }: { params: Promise<{ id: 
       readAll((f, t) => supabase.from("components").select("id, component_no, name, quantity_type, tracking_mode, inspection_template_id").order("component_no").order("id").range(f, t)),
       supabase.from("projects").select("id, project_no:project_label").order("project_no"),
       grn.vendor_id ? supabase.from("vendors").select("name").eq("id", grn.vendor_id).maybeSingle() : Promise.resolve({ data: null }),
-      // All open PO lines system-wide for component lookup
+      // All open PO lines system-wide for component lookup — only on POs that
+      // have been signed and sent (the database refuses the rest too).
       supabase
         .from("po_lines")
-        .select("id, po_id, component_id, project_id, qty_ordered, qty_received, purchase_orders(po_no)")
-        .in("line_status", ["pending", "partial"]),
+        .select("id, po_id, component_id, project_id, qty_ordered, qty_received, purchase_orders!inner(po_no, status)")
+        .in("line_status", ["pending", "partial"])
+        .in("purchase_orders.status", ["sent", "partial", "completed"]),
       // components tagged to this GRN's vendor (narrows the manual-entry picker)
       grn.vendor_id
         ? supabase.from("vendor_components").select("component_id").eq("vendor_id", grn.vendor_id)

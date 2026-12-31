@@ -12,9 +12,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DocumentSignButton } from "@/components/document-sign-button";
 import { PoEditor, type LineReceipt } from "./po-editor";
 import { DeletePoButton } from "./delete-po-button";
+import { RejectPoButton } from "./reject-po-button";
 import { signPo, backfillPoSignature } from "../actions";
 import { PrintPoButton } from "./print-po-button";
-import { projectLabel } from "@/lib/utils";
+import { projectLabel, formatDate } from "@/lib/utils";
 import { readAll } from "@/lib/server/read-all";
 import { getPoPreviousRates, priceIncreasesByPo } from "@/lib/server/po-previous-rates";
 import { rateUnit } from "@/lib/price-increase";
@@ -51,15 +52,28 @@ export async function PoDetail({ id, scope }: { id: string; scope: "normal" | "c
       (po.status === "pending_signature" && !!profile?.id && profile.id === po.created_by));
   const canDelete = canDeletePurchaseOrders(profile?.role, po);
 
+  // A rejected revision is kept as a cancelled record. It and the live
+  // version both have no superseded_by, so "current" skips rejected ones.
+  const isRejected = po.status === "cancelled" && !!po.rejected_at;
   let currentRevisionId: string | null = null;
-  if (po.superseded_by) {
+  if (po.superseded_by || isRejected) {
     const rootId = po.root_po_id ?? po.id;
     const { data: lineage } = await supabase
       .from("purchase_orders")
-      .select("id, superseded_by")
+      .select("id, superseded_by, rejected_at")
       .or(`id.eq.${rootId},root_po_id.eq.${rootId}`);
-    currentRevisionId = (lineage ?? []).find((r) => r.superseded_by === null)?.id ?? null;
+    currentRevisionId = (lineage ?? []).find((r) => r.superseded_by === null && r.rejected_at === null && r.id !== po.id)?.id ?? null;
   }
+
+  // The version this revision replaced — what a rejection brings back.
+  const { data: previousVersion } =
+    po.revision_no > 0 && ["draft", "pending_signature"].includes(po.status)
+      ? await supabase.from("purchase_orders").select("id, po_no").eq("superseded_by", id).maybeSingle()
+      : { data: null };
+
+  const { data: rejectedByProfile } = po.rejected_by
+    ? await supabase.from("profiles").select("full_name").eq("id", po.rejected_by).maybeSingle()
+    : { data: null };
 
   const [{ data: lines }, components, vendorsAll, { data: projects }, vcs, customers, lastRates, { data: mySignatures }, previousRates] =
     await Promise.all([
@@ -81,7 +95,22 @@ export async function PoDetail({ id, scope }: { id: string; scope: "normal" | "c
     po.status === "pending_signature"
       ? signingState.signed.filter((s) => s.slot > 1).map((s) => s.signer_name ?? "an approver")
       : [];
-  const isBackfill = !signingState.fullySigned && !inProgress;
+  const isBackfill = !signingState.fullySigned && !inProgress && !isRejected;
+
+  // Reject: an approver whose turn it is, or an Admin / Founder, rejects; the
+  // creator of a revision discards it. reject_po makes the same checks.
+  const isCreator = !!profile?.id && profile.id === po.created_by;
+  const isAdminOrFounder = profile?.role === "admin" || profile?.role === "founder";
+  const approverTurn = po.status === "pending_signature" && signingState.canSignNow && (signingState.nextSlot ?? 0) > 1;
+  const rejectMode: "reject" | "discard" | "sendBack" | null = previousVersion
+    ? isCreator
+      ? "discard"
+      : approverTurn || isAdminOrFounder
+        ? "reject"
+        : null
+    : po.status === "pending_signature" && (approverTurn || (isAdminOrFounder && !isCreator))
+      ? "sendBack"
+      : null;
   // Consumables POs: consumables vendors and consumable components only. Normal
   // POs: any vendor, never a consumable (the database refuses new ones too).
   const vendors = vendorsAll.filter((v) => v.is_active && (!isConsumables || v.is_consumables_vendor));
@@ -231,7 +260,7 @@ export async function PoDetail({ id, scope }: { id: string; scope: "normal" | "c
                 description="This PO was already sent before digital signatures existed — add your signature for the record. It won't change its status."
               />
             )}
-            {signingState.canSignNow && !isBackfill && (
+            {signingState.canSignNow && !isBackfill && !isRejected && (
               <DocumentSignButton
                 documentId={id}
                 signatures={mySignatures ?? []}
@@ -245,15 +274,38 @@ export async function PoDetail({ id, scope }: { id: string; scope: "normal" | "c
                 }
               />
             )}
+            {rejectMode && (
+              <RejectPoButton poId={id} poNo={po.po_no} mode={rejectMode} previousPoNo={previousVersion?.po_no} basePath={basePath} />
+            )}
             {canDelete && <DeletePoButton poId={id} poNo={po.po_no} isRevisioned={po.revision_no > 0 || po.superseded_by !== null} />}
           </div>
         }
       />
 
-      {!signingState.fullySigned && !signingState.canSignNow && !isBackfill && (
+      {!signingState.fullySigned && !signingState.canSignNow && !isBackfill && !isRejected && (
         <p className="mb-4 text-sm text-muted-foreground">
           Awaiting signature from {signingState.nextSignerName ?? "the next signer"} before this PO can be sent.
         </p>
+      )}
+
+      {isRejected && (
+        <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          Rejected by {rejectedByProfile?.full_name ?? "an approver"} on {formatDate(po.rejected_at)}: {po.rejection_reason}
+          {currentRevisionId && (
+            <>
+              {" "}
+              <Link href={`${basePath}/${currentRevisionId}`} className="font-medium underline">
+                View the PO in force
+              </Link>
+            </>
+          )}
+        </div>
+      )}
+
+      {po.status === "draft" && po.rejected_at && (
+        <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Sent back to draft by {rejectedByProfile?.full_name ?? "an approver"} on {formatDate(po.rejected_at)}: {po.rejection_reason}
+        </div>
       )}
 
       {po.superseded_by && (

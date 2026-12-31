@@ -392,6 +392,26 @@ export async function rejectPoLine(fd: FormData): Promise<ActionResult> {
   return { ok: true };
 }
 
+// ---- reject a PO not yet sent: a revision gives way to the version it
+// replaced; a brand-new PO goes back to draft. The RPC decides who may.
+export async function rejectPo(fd: FormData): Promise<ActionResult & { restoredId?: string; restoredPoNo?: string }> {
+  const p = await getProfile();
+  if (!p) return { error: "Not authorized." };
+  const po_id = String(fd.get("po_id") ?? "");
+  const reason = String(fd.get("reason") ?? "").trim();
+  if (!po_id) return { error: "Missing PO." };
+  const supabase = await createClient();
+  const { data: result, error } = await supabase.rpc("reject_po", { p_po_id: po_id, p_reason: reason });
+  if (error) return { error: error.message };
+  const res = result as { error?: string; restored_id?: string; restored_po_no?: string };
+  if (res?.error) return { error: res.error };
+  revalidatePath(`/purchase-orders/${po_id}`);
+  if (res.restored_id) revalidatePath(`/purchase-orders/${res.restored_id}`);
+  revalidatePath("/purchase-orders");
+  revalidatePath("/consumables");
+  return { ok: true, restoredId: res.restored_id, restoredPoNo: res.restored_po_no };
+}
+
 // ---- document sign-off chain (creator, then any configured approvers) ----
 export async function signPo(fd: FormData): Promise<ActionResult & { fully_signed?: boolean }> {
   const p = await getProfile();

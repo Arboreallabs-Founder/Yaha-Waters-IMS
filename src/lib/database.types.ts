@@ -2589,6 +2589,8 @@ export type Database = {
           rate: number | null
           rejection_reason: string | null
           requisition_line_id: string | null
+          revised_from_line_id: string | null
+          status_before_revision: Database["public"]["Enums"]["po_line_status"] | null
           updated_at: string | null
         }
         Insert: {
@@ -2610,6 +2612,8 @@ export type Database = {
           rate?: number | null
           rejection_reason?: string | null
           requisition_line_id?: string | null
+          revised_from_line_id?: string | null
+          status_before_revision?: Database["public"]["Enums"]["po_line_status"] | null
           updated_at?: string | null
         }
         Update: {
@@ -2631,6 +2635,8 @@ export type Database = {
           rate?: number | null
           rejection_reason?: string | null
           requisition_line_id?: string | null
+          revised_from_line_id?: string | null
+          status_before_revision?: Database["public"]["Enums"]["po_line_status"] | null
           updated_at?: string | null
         }
         Relationships: [
@@ -3239,6 +3245,9 @@ export type Database = {
           payment_terms: string
           po_date: string | null
           po_no: string
+          rejected_at: string | null
+          rejected_by: string | null
+          rejection_reason: string | null
           revision_no: number
           root_po_id: string | null
           source: Database["public"]["Enums"]["po_source"]
@@ -3262,6 +3271,9 @@ export type Database = {
           payment_terms?: string
           po_date?: string | null
           po_no: string
+          rejected_at: string | null
+          rejected_by: string | null
+          rejection_reason: string | null
           revision_no?: number
           root_po_id?: string | null
           source?: Database["public"]["Enums"]["po_source"]
@@ -3285,6 +3297,9 @@ export type Database = {
           payment_terms?: string
           po_date?: string | null
           po_no?: string
+          rejected_at?: string | null
+          rejected_by?: string | null
+          rejection_reason?: string | null
           revision_no?: number
           root_po_id?: string | null
           source?: Database["public"]["Enums"]["po_source"]
@@ -6094,6 +6109,10 @@ export type Database = {
       recompute_po_status: { Args: { p_po: string }; Returns: undefined }
       reject_irn: {
         Args: { p_approver_id: string; p_irn_id: string; p_reason: string }
+        Returns: Json
+      }
+      reject_po: {
+        Args: { p_po_id: string; p_reason: string }
         Returns: Json
       }
       reject_po_line: {
