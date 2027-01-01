@@ -6111,6 +6111,20 @@ export type Database = {
         Args: { p_approver_id: string; p_irn_id: string; p_reason: string }
         Returns: Json
       }
+      project_issue_sources: {
+        Args: { p_project_id: string }
+        Returns: {
+          component_id: string
+          qty: number
+          source_kind: string
+          grn_id: string | null
+          grn_no: string | null
+          received_at: string | null
+          po_no: string | null
+          from_project_id: string | null
+          from_project_no: string | null
+        }[]
+      }
       reject_po: {
         Args: { p_po_id: string; p_reason: string }
         Returns: Json

@@ -66,9 +66,39 @@ function stack(lines: string[]) {
   return lines.length ? lines.join("\n") : "—";
 }
 
-type Receipt = { qty: number; poId: string | null; poNo: string | null; grnId: string; grnNo: string; date: string | null };
+/**
+ * One line of "Where it came from":
+ *   received  — a GRN tagged to this project (pending = not fully signed yet, so not counted)
+ *   stock     — issued from stock bought for no project
+ *   borrowed  — issued from stock received against another project's GRN
+ *   opening   — issued from stock with no GRN behind it (opening balance)
+ */
+type Receipt = {
+  kind: "received" | "stock" | "borrowed" | "opening";
+  qty: number;
+  poId: string | null;
+  poNo: string | null;
+  grnId: string | null;
+  grnNo: string | null;
+  date: string | null;
+  pending?: boolean;
+  fromProjectId?: string | null;
+  fromProjectNo?: string | null;
+};
+const RECEIPT_ORDER = { received: 0, stock: 1, borrowed: 2, opening: 3 } as const;
 function receiptText(r: Receipt) {
-  return `${formatNumber(r.qty)} via ${r.poNo ?? "No PO"} → ${r.grnNo} (${r.date ? formatDate(r.date) : "—"})`;
+  const date = r.date ? formatDate(r.date) : "—";
+  const po = r.poNo ? `, PO ${r.poNo}` : "";
+  switch (r.kind) {
+    case "received":
+      return `${formatNumber(r.qty)} via ${r.poNo ?? "No PO"} → ${r.grnNo} (${date})${r.pending ? " — awaiting signature" : ""}`;
+    case "stock":
+      return `${formatNumber(r.qty)} from stock ← ${r.grnNo} (${date})${po}`;
+    case "borrowed":
+      return `${formatNumber(r.qty)} borrowed from ${r.fromProjectNo ?? "another project"} ← ${r.grnNo} (${date})${po}`;
+    case "opening":
+      return `${formatNumber(r.qty)} from stock (opening balance, no GRN)`;
+  }
 }
 
 export default async function ProjectReportsPage({ params }: { params: Promise<{ id: string }> }) {
@@ -105,8 +135,13 @@ export default async function ProjectReportsPage({ params }: { params: Promise<{
   // receipt links shown per material in the Material Status section.
   const issuedGrnLines = await readAll((f, t) => supabase
     .from("grn_lines")
-    .select("id, component_id, qty_received, grn_id, po_line_id")
+    .select("id, component_id, qty_received, grn_id, po_line_id, processed_at")
     .eq("project_id", id).order("id").range(f, t));
+
+  // Where everything issued to this project came from: each issue traced back
+  // to the GRN its stock originally came in on (project_issue_sources).
+  const { data: issueSources, error: issueSourcesError } = await supabase.rpc("project_issue_sources", { p_project_id: id });
+  if (issueSourcesError) throw new Error(`project_issue_sources: ${issueSourcesError.message}`);
 
   const issuedGrnIds = [...new Set((issuedGrnLines ?? []).map((g) => g.grn_id).filter((v): v is string => !!v))];
   const issuedGrns = await readAllIn(issuedGrnIds, (c, f, t) =>
@@ -215,24 +250,54 @@ export default async function ProjectReportsPage({ params }: { params: Promise<{
   }
   const hasPoByComponent = new Set([...poLinesByComponent.keys()]);
 
-  // Receipts (PO → GRN) per component, for the Material Status section.
+  // "Where it came from" per component, for the Material Status section: this
+  // project's own GRNs (a GRN not yet fully signed is listed but marked and not
+  // counted), then stock issued from general stock or borrowed from another
+  // project's receipts.
   const receiptsByComponent = new Map<string, Receipt[]>();
+  const receivedForProject = new Map<string, number>();
+  const addReceipt = (cid: string, r: Receipt) => receiptsByComponent.set(cid, [...(receiptsByComponent.get(cid) ?? []), r]);
   for (const gl of issuedGrnLines ?? []) {
     const grn = gl.grn_id ? issuedGrnById.get(gl.grn_id) : null;
     if (!gl.component_id || !grn) continue;
     const poId = gl.po_line_id ? issuedPoIdByPoLine.get(gl.po_line_id) ?? null : null;
-    const list = receiptsByComponent.get(gl.component_id) ?? [];
-    list.push({
+    const pending = !gl.processed_at;
+    if (!pending) receivedForProject.set(gl.component_id, (receivedForProject.get(gl.component_id) ?? 0) + Number(gl.qty_received ?? 0));
+    addReceipt(gl.component_id, {
+      kind: "received",
       qty: Number(gl.qty_received ?? 0),
       poId,
       poNo: poId ? issuedPoNoById.get(poId) ?? null : null,
       grnId: grn.id,
       grnNo: grn.grn_no,
       date: grn.received_at,
+      pending,
     });
-    receiptsByComponent.set(gl.component_id, list);
   }
-  for (const list of receiptsByComponent.values()) list.sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
+  const issuedFromStock = new Map<string, number>();
+  const borrowedFromProjects = new Map<string, number>();
+  for (const src of issueSources ?? []) {
+    if (!src.component_id || src.source_kind === "this_project") continue; // already listed as a receipt above
+    const qty = Number(src.qty ?? 0);
+    if (Math.abs(qty) < 1e-9) continue;
+    const kind: Receipt["kind"] = src.source_kind === "other_project" ? "borrowed" : src.source_kind === "no_grn" ? "opening" : "stock";
+    const bucket = kind === "borrowed" ? borrowedFromProjects : issuedFromStock;
+    bucket.set(src.component_id, (bucket.get(src.component_id) ?? 0) + qty);
+    addReceipt(src.component_id, {
+      kind,
+      qty,
+      poId: null,
+      poNo: src.po_no,
+      grnId: src.grn_id,
+      grnNo: src.grn_no,
+      date: src.received_at,
+      fromProjectId: src.from_project_id,
+      fromProjectNo: src.from_project_no,
+    });
+  }
+  for (const list of receiptsByComponent.values()) {
+    list.sort((a, b) => RECEIPT_ORDER[a.kind] - RECEIPT_ORDER[b.kind] || (a.date ?? "").localeCompare(b.date ?? ""));
+  }
 
   // ---- 1. Approved BOM ----
   const bomRows = (bomLines ?? [])
@@ -272,6 +337,10 @@ export default async function ProjectReportsPage({ params }: { params: Promise<{
       status,
       orderedTotal,
       receivedTotal,
+      // Signed GRNs tagged to this project, with or without a PO — matches "Where it came from".
+      receivedForProject: receivedForProject.get(cid) ?? 0,
+      issuedFromStock: issuedFromStock.get(cid) ?? 0,
+      borrowed: borrowedFromProjects.get(cid) ?? 0,
       blockedMine,
       openAvailable,
       consumed,
@@ -312,7 +381,9 @@ export default async function ProjectReportsPage({ params }: { params: Promise<{
     i + 1, r.component_no, r.name, r.uom, r.required ?? "—",
     STATUS_META[r.status].label + (r.isUnplanned ? " (Unplanned)" : "") + overIssuedText(r),
     r.isJobWork ? "—" : formatNumber(r.orderedTotal),
-    r.isJobWork ? "—" : formatNumber(r.receivedTotal),
+    r.isJobWork ? "—" : formatNumber(r.receivedForProject),
+    r.isJobWork ? "—" : formatNumber(r.issuedFromStock),
+    r.isJobWork ? "—" : formatNumber(r.borrowed),
     r.isJobWork ? "—" : formatNumber(r.blockedMine),
     r.isJobWork ? "—" : formatNumber(r.openAvailable),
     r.isJobWork ? "—" : formatNumber(r.consumed),
@@ -475,9 +546,9 @@ export default async function ProjectReportsPage({ params }: { params: Promise<{
                 label="Download Material Status"
                 filename={`${project.project_no}-Material-Status.xlsx`}
                 sheetName="Material Status"
-                headers={["Sr. No.", "Component No.", "Material Description", "UOM", "Required Qty", "Status", "Ordered Qty", "Received Qty", "Blocked Qty", "Available Qty", "WIP Qty", "Receipts (PO → GRN)"]}
+                headers={["Sr. No.", "Component No.", "Material Description", "UOM", "Required Qty", "Status", "Ordered Qty", "Received for this project", "Issued from stock", "Borrowed from other projects", "Blocked Qty", "Available Qty", "WIP Qty", "Where it came from"]}
                 rows={materialStatusExcelRows}
-                colWidths={[8, 18, 36, 10, 12, 14, 12, 12, 12, 12, 12, 40]}
+                colWidths={[8, 18, 36, 10, 12, 14, 12, 14, 12, 14, 12, 12, 12, 56]}
               />
             </div>
             <Table>
@@ -488,16 +559,18 @@ export default async function ProjectReportsPage({ params }: { params: Promise<{
                   <TableHead>Required</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Ordered</TableHead>
-                  <TableHead>Received</TableHead>
+                  <TableHead>Received for this project</TableHead>
+                  <TableHead>Issued from stock</TableHead>
+                  <TableHead>Borrowed from other projects</TableHead>
                   <TableHead>Blocked</TableHead>
                   <TableHead>Available</TableHead>
                   <TableHead>WIP</TableHead>
-                  <TableHead>Receipts (PO → GRN)</TableHead>
+                  <TableHead>Where it came from</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {materialStatusRows.length === 0 ? (
-                  <TableRow><TableCell colSpan={10} className="py-8 text-center text-muted-foreground">No BOM lines.</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={12} className="py-8 text-center text-muted-foreground">No BOM lines.</TableCell></TableRow>
                 ) : (
                   materialStatusRows.map((r) => {
                     const meta = STATUS_META[r.status];
@@ -523,11 +596,13 @@ export default async function ProjectReportsPage({ params }: { params: Promise<{
                           )}
                         </TableCell>
                         {r.isJobWork ? (
-                          <TableCell colSpan={6} className="text-muted-foreground">—</TableCell>
+                          <TableCell colSpan={8} className="text-muted-foreground">—</TableCell>
                         ) : (
                           <>
                             <TableCell>{formatNumber(r.orderedTotal)}</TableCell>
-                            <TableCell>{formatNumber(r.receivedTotal)}</TableCell>
+                            <TableCell>{formatNumber(r.receivedForProject)}</TableCell>
+                            <TableCell>{formatNumber(r.issuedFromStock)}</TableCell>
+                            <TableCell>{formatNumber(r.borrowed)}</TableCell>
                             <TableCell>{formatNumber(r.blockedMine)}</TableCell>
                             <TableCell>{formatNumber(r.openAvailable)}</TableCell>
                             <TableCell>{formatNumber(r.consumed)}</TableCell>
@@ -536,19 +611,7 @@ export default async function ProjectReportsPage({ params }: { params: Promise<{
                                 {r.receipts.length === 0 ? (
                                   <span className="text-muted-foreground">—</span>
                                 ) : (
-                                  r.receipts.map((rc, i) => (
-                                    <div key={i} className="flex flex-wrap items-center gap-1 text-sm">
-                                      <span className="text-muted-foreground">{formatNumber(rc.qty)} via</span>
-                                      {rc.poId && rc.poNo ? (
-                                        <Link href={`/purchase-orders/${rc.poId}`} className="text-primary hover:underline">{rc.poNo}</Link>
-                                      ) : (
-                                        <span className="text-muted-foreground">No PO</span>
-                                      )}
-                                      <span className="text-muted-foreground">→</span>
-                                      <Link href={`/grn/${rc.grnId}`} className="text-primary hover:underline">{rc.grnNo}</Link>
-                                      <span className="text-xs text-muted-foreground">({formatDate(rc.date)})</span>
-                                    </div>
-                                  ))
+                                  r.receipts.map((rc, i) => <ReceiptLine key={i} r={rc} />)
                                 )}
                               </div>
                             </TableCell>
@@ -585,6 +648,48 @@ export default async function ProjectReportsPage({ params }: { params: Promise<{
           </CardContent>
         </Card>
       </CollapsibleSection>
+    </div>
+  );
+}
+
+/** One "Where it came from" line on the in-app Material Status table. */
+function ReceiptLine({ r }: { r: Receipt }) {
+  const grn = r.grnId && r.grnNo ? <Link href={`/grn/${r.grnId}`} className="text-primary hover:underline">{r.grnNo}</Link> : null;
+  const date = <span className="text-xs text-muted-foreground">({formatDate(r.date)})</span>;
+  if (r.kind === "received") {
+    return (
+      <div className="flex flex-wrap items-center gap-1 text-sm">
+        <span className="text-muted-foreground">{formatNumber(r.qty)} via</span>
+        {r.poId && r.poNo ? (
+          <Link href={`/purchase-orders/${r.poId}`} className="text-primary hover:underline">{r.poNo}</Link>
+        ) : (
+          <span className="text-muted-foreground">No PO</span>
+        )}
+        <span className="text-muted-foreground">→</span>
+        {grn}
+        {date}
+        {r.pending && <Badge variant="warning">Awaiting signature</Badge>}
+      </div>
+    );
+  }
+  if (r.kind === "opening") {
+    return <div className="text-sm text-muted-foreground">{formatNumber(r.qty)} from stock (opening balance, no GRN)</div>;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1 text-sm">
+      <span className="text-muted-foreground">
+        {formatNumber(r.qty)} {r.kind === "borrowed" ? "borrowed from" : "from stock"}
+      </span>
+      {r.kind === "borrowed" &&
+        (r.fromProjectId ? (
+          <Link href={`/projects/${r.fromProjectId}/reports`} className="text-primary hover:underline">{r.fromProjectNo ?? "another project"}</Link>
+        ) : (
+          <span>another project</span>
+        ))}
+      <span className="text-muted-foreground">←</span>
+      {grn}
+      {date}
+      {r.poNo && <span className="text-xs text-muted-foreground">PO {r.poNo}</span>}
     </div>
   );
 }
