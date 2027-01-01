@@ -19,6 +19,7 @@ import { projectLabel, formatDate } from "@/lib/utils";
 import { readAll } from "@/lib/server/read-all";
 import { getPoPreviousRates, priceIncreasesByPo } from "@/lib/server/po-previous-rates";
 import { rateUnit } from "@/lib/price-increase";
+import { getPoRevisionReviews } from "@/lib/server/po-revision-review";
 import { PriceIncreaseNotice, type PriceIncreaseItem } from "@/components/price-increase-notice";
 
 /**
@@ -210,6 +211,19 @@ export async function PoDetail({ id, scope }: { id: string; scope: "normal" | "c
     : [];
   const signWarning = priceIncreases.length > 0 ? <PriceIncreaseNotice items={priceIncreases} /> : undefined;
 
+  // A revision waiting to be signed: what it changed from the version it replaces.
+  const projectOptions = isConsumables
+    ? []
+    : (projects ?? []).map((p) => ({ id: p.id, label: projectLabel({ project_no: p.project_no, customer_name: p.customer_id ? custName.get(p.customer_id) ?? null : null }) }));
+  const review = previousVersion
+    ? (await getPoRevisionReviews(supabase, [id], {
+        finance,
+        componentLabel: compLabel,
+        projectLabel: new Map(projectOptions.map((p) => [p.id, p.label])),
+        vendorName: vName,
+      })).get(id) ?? null
+    : null;
+
   const pricesApproved = lineRows.every((l) => l.approval_status === "approved");
   // The print page enforces BOTH gates server-side; mirror them here so the
   // button never offers a print the destination would refuse. A full Admin
@@ -343,7 +357,7 @@ export async function PoDetail({ id, scope }: { id: string; scope: "normal" | "c
             lines={lineRows}
             components={pickerComponents}
             vendors={vendors ?? []}
-            projects={isConsumables ? [] : (projects ?? []).map((p) => ({ id: p.id, label: projectLabel({ project_no: p.project_no, customer_name: p.customer_id ? custName.get(p.customer_id) ?? null : null }) }))}
+            projects={projectOptions}
             stockOnly={isConsumables}
             suggestions={suggestions}
             lastRateByComponent={lastRateByComponent}
@@ -352,6 +366,8 @@ export async function PoDetail({ id, scope }: { id: string; scope: "normal" | "c
             canWrite={canWrite}
             canSeeFinancials={finance}
             signedApproverNames={signedApproverNames}
+            review={review}
+            basePath={basePath}
           />
         </CardContent>
       </Card>

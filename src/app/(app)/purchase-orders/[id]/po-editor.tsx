@@ -19,6 +19,8 @@ import { Combobox } from "@/components/ui/combobox";
 import { SearchInput } from "@/components/ui/search-input";
 import { DEFAULT_PO_TERMS } from "@/lib/po-terms";
 import { priceIncreaseText, previousRateText, rateUnit, type PreviousRate } from "@/lib/price-increase";
+import type { PoFieldChange, PoLineChange, PoRevisionReview } from "@/lib/po-diff";
+import { PoRevisionChanges, FieldChangeValue, CHANGE_KIND_ORDER, CHANGE_KIND_LABEL, CHANGE_KIND_BADGE } from "./po-revision-changes";
 
 type Line = {
   id: string;
@@ -85,6 +87,8 @@ export function PoEditor({
   canSeeFinancials,
   stockOnly = false,
   signedApproverNames = [],
+  review = null,
+  basePath = "/purchase-orders",
 }: {
   poId: string;
   header: {
@@ -108,6 +112,9 @@ export function PoEditor({
   stockOnly?: boolean;
   /** Pending PO: approvers who've already signed and would have to sign again after an edit. */
   signedApproverNames?: string[];
+  /** A revision waiting to be signed: what it changed from the version it replaces. */
+  review?: PoRevisionReview | null;
+  basePath?: string;
 }) {
   const router = useRouter();
   const termsRef = React.useRef<HTMLTextAreaElement>(null);
@@ -182,12 +189,33 @@ export function PoEditor({
 
   const total = lines.reduce((s, l) => s + Number(l.amount ?? 0), 0);
 
+  const [changesOnly, setChangesOnly] = React.useState(false);
+  const changeOf = React.useMemo(
+    () => new Map((review?.lineChanges ?? []).filter((c) => c.kind !== "removed").map((c) => [c.line_id, c])),
+    [review],
+  );
+  const fieldChange = (l: Line, field: PoFieldChange["field"]) => changeOf.get(l.id)?.fields.find((f) => f.field === field);
+
   const q = lineQuery.trim().toLowerCase();
-  const shownLines = q
-    ? lines.filter((l) =>
-        l.component_label.toLowerCase().includes(q) ||
-        (l.project_id ? projLabel.get(l.project_id) ?? "" : "stock").toLowerCase().includes(q))
+  const matchesQuery = (label: string, projectText: string) => label.toLowerCase().includes(q) || projectText.toLowerCase().includes(q);
+  const searched = q
+    ? lines.filter((l) => matchesQuery(l.component_label, l.project_id ? projLabel.get(l.project_id) ?? "" : "stock"))
     : lines;
+  // On a revision waiting to be signed, changed lines come first so the
+  // approver doesn't have to hunt for them.
+  const rank = (l: Line) => { const c = changeOf.get(l.id); return c ? CHANGE_KIND_ORDER[c.kind] : 3; };
+  const shownLines = review
+    ? searched
+        .filter((l) => !changesOnly || changeOf.has(l.id))
+        .map((l, i) => ({ l, i }))
+        .sort((a, b) => rank(a.l) - rank(b.l) || a.i - b.i)
+        .map((x) => x.l)
+    : searched;
+  const removedLines: PoLineChange[] = (review?.lineChanges ?? []).filter(
+    (c) => c.kind === "removed" && (!q || matchesQuery(c.component_label, c.was?.project_label ?? "")),
+  );
+  // Component, Project, Qty, [Rate, Amount], Expected, Line, [Actions].
+  const colCount = 5 + (canSeeFinancials ? 2 : 0) + (canWrite ? 1 : 0);
   // One summary row per matching component: how many times it appears on this PO and for which projects.
   const matchSummary = q
     ? [...shownLines.reduce((m, l) => {
@@ -295,6 +323,10 @@ export function PoEditor({
 
       {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
+      {review && (
+        <PoRevisionChanges review={review} basePath={basePath} changesOnly={changesOnly} onChangesOnly={setChangesOnly} />
+      )}
+
       {/* Lines */}
       <div>
         <div className="mb-2 flex items-center justify-between">
@@ -340,15 +372,30 @@ export function PoEditor({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {shownLines.length === 0 ? (
-              <TableRow><TableCell colSpan={8} className="py-6 text-center text-muted-foreground">{lines.length === 0 ? "No lines yet." : "No lines match."}</TableCell></TableRow>
+            {shownLines.length === 0 && removedLines.length === 0 ? (
+              <TableRow><TableCell colSpan={colCount} className="py-6 text-center text-muted-foreground">{lines.length === 0 ? "No lines yet." : "No lines match."}</TableCell></TableRow>
             ) : (
               shownLines.map((l) => (
-                <TableRow key={l.id}>
-                  <TableCell className="font-medium">{l.component_label}</TableCell>
-                  <TableCell>{l.project_id ? projLabel.get(l.project_id) ?? "—" : <Badge variant="secondary">Stock</Badge>}</TableCell>
+                <TableRow key={l.id} className={changeOf.get(l.id)?.kind === "new" ? "bg-green-50/60" : changeOf.has(l.id) ? "bg-amber-50/60" : undefined}>
+                  <TableCell className="font-medium">
+                    {fieldChange(l, "component") && (
+                      <span className="block text-xs font-normal text-red-600 line-through">{String(fieldChange(l, "component")!.old ?? "—")}</span>
+                    )}
+                    {l.component_label}
+                    {changeOf.has(l.id) && (
+                      <Badge variant={CHANGE_KIND_BADGE[changeOf.get(l.id)!.kind]} className="ml-2 align-middle">
+                        {CHANGE_KIND_LABEL[changeOf.get(l.id)!.kind]}
+                      </Badge>
+                    )}
+                  </TableCell>
                   <TableCell>
-                    {formatNumber(l.qty_ordered)}
+                    {fieldChange(l, "project") && (
+                      <span className="block text-xs text-red-600 line-through">{String(fieldChange(l, "project")!.old ?? "—")}</span>
+                    )}
+                    {l.project_id ? projLabel.get(l.project_id) ?? "—" : <Badge variant="secondary">Stock</Badge>}
+                  </TableCell>
+                  <TableCell>
+                    {fieldChange(l, "qty") ? <FieldChangeValue change={fieldChange(l, "qty")!} /> : formatNumber(l.qty_ordered)}
                     {(() => {
                       const c = l.component_id ? compMap.get(l.component_id) : undefined;
                       const suffix = unitSuffix(c?.quantity_type, c?.uom);
@@ -357,7 +404,7 @@ export function PoEditor({
                   </TableCell>
                   {canSeeFinancials && (
                     <TableCell>
-                      {formatINR(l.rate)}
+                      {fieldChange(l, "rate") ? <FieldChangeValue change={fieldChange(l, "rate")!} /> : formatINR(l.rate)}
                       {(() => {
                         if (!l.previous) return null;
                         const unit = rateUnit(l.component_id ? compMap.get(l.component_id)?.quantity_type : null);
@@ -370,8 +417,12 @@ export function PoEditor({
                       })()}
                     </TableCell>
                   )}
-                  {canSeeFinancials && <TableCell>{formatINR(l.amount)}</TableCell>}
-                  <TableCell className="text-muted-foreground">{formatDate(l.expected_date)}</TableCell>
+                  {canSeeFinancials && (
+                    <TableCell>{fieldChange(l, "amount") ? <FieldChangeValue change={fieldChange(l, "amount")!} /> : formatINR(l.amount)}</TableCell>
+                  )}
+                  <TableCell className="text-muted-foreground">
+                    {fieldChange(l, "expected") ? <FieldChangeValue change={fieldChange(l, "expected")!} /> : formatDate(l.expected_date)}
+                  </TableCell>
                   <TableCell>
                     <div className="flex flex-col items-start gap-1">
                       <Badge variant={l.line_status === "received" ? "success" : "secondary"}>{l.line_status}</Badge>
@@ -401,6 +452,22 @@ export function PoEditor({
                 </TableRow>
               ))
             )}
+            {/* Lines the revision took off — kept in view so nothing disappears silently. */}
+            {removedLines.map((c) => (
+              <TableRow key={`removed-${c.line_id}`} className="bg-red-50 text-red-700 hover:bg-red-100/70">
+                <TableCell className="font-medium">
+                  <span className="line-through">{c.component_label}</span>
+                  <Badge variant="destructive" className="ml-2 align-middle">{CHANGE_KIND_LABEL.removed}</Badge>
+                </TableCell>
+                <TableCell className="line-through">{c.was?.project_label ?? "—"}</TableCell>
+                <TableCell className="line-through">{formatNumber(c.was?.qty_ordered ?? 0)}</TableCell>
+                {canSeeFinancials && <TableCell className="line-through">{formatINR(c.was?.rate ?? null)}</TableCell>}
+                {canSeeFinancials && <TableCell className="line-through">{formatINR(c.was?.amount ?? null)}</TableCell>}
+                <TableCell className="line-through">{formatDate(c.was?.expected_date ?? null)}</TableCell>
+                <TableCell>—</TableCell>
+                {canWrite && <TableCell />}
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       </div>

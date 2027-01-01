@@ -19,6 +19,8 @@ import { signPo, backfillPoSignature } from "./actions";
 import { RejectPoButton } from "./[id]/reject-po-button";
 import { getPoPreviousRates, priceIncreasesByPo } from "@/lib/server/po-previous-rates";
 import { rateUnit } from "@/lib/price-increase";
+import { getPoRevisionReviews } from "@/lib/server/po-revision-review";
+import { changeCount } from "@/lib/po-diff";
 import { PriceIncreaseNotice, type PriceIncreaseItem } from "@/components/price-increase-notice";
 
 export type PoScope = "normal" | "consumables";
@@ -242,9 +244,10 @@ async function NeedsMySignatureTab({
 }) {
   const vendorName = new Map(vendors.map((v) => [v.id, v.name]));
   const inProgressIds = rows.filter((po) => ["draft", "pending_signature"].includes(po.status)).map((po) => po.id);
-  const [increases, previousPoNo] = await Promise.all([
+  const [increases, previousPoNo, changes] = await Promise.all([
     getPriceIncreaseItems(inProgressIds, finance),
     previousPoNoByRevision(inProgressIds),
+    revisionChangeCounts(inProgressIds, finance),
   ]);
   // Draft rows here are the creator's own (slot 1): a revision can be
   // discarded. Pending rows are an approver's turn: reject.
@@ -281,7 +284,7 @@ async function NeedsMySignatureTab({
                 <TableRow key={po.id}>
                   <TableCell>
                     <Link href={`${basePath}/${po.id}`} className="text-primary hover:underline">{po.po_no}</Link>
-                    <PriceUpBadge count={increases.get(po.id)?.length ?? 0} />
+                    <PriceUpBadge count={increases.get(po.id)?.length ?? 0} /><ChangesBadge count={changes.get(po.id)} />
                   </TableCell>
                   <TableCell>{po.vendor_id ? vendorName.get(po.vendor_id) ?? "—" : "—"}</TableCell>
                   <TableCell>
@@ -317,7 +320,7 @@ async function NeedsMySignatureTab({
           return (
             <MobileRowCard
               key={po.id}
-              title={<><Link href={`${basePath}/${po.id}`} className="text-primary hover:underline">{po.po_no}</Link><PriceUpBadge count={increases.get(po.id)?.length ?? 0} /></>}
+              title={<><Link href={`${basePath}/${po.id}`} className="text-primary hover:underline">{po.po_no}</Link><PriceUpBadge count={increases.get(po.id)?.length ?? 0} /><ChangesBadge count={changes.get(po.id)} /></>}
               subtitle={formatDate(po.created_at)}
               badge={<Badge variant={isBackfill ? "outline" : "secondary"}>{po.status}</Badge>}
               fields={[{ label: "Vendor", value: po.vendor_id ? vendorName.get(po.vendor_id) ?? "—" : "—" }]}
@@ -362,9 +365,10 @@ async function ApprovalsTab({
     ? await supabase.from("vendors").select("id, name").in("id", sigVendorIds)
     : { data: [] };
   const sigVendorName = new Map((sigVendors ?? []).map((v) => [v.id, v.name]));
-  const [increases, previousPoNo] = await Promise.all([
+  const [increases, previousPoNo, changes] = await Promise.all([
     getPriceIncreaseItems(awaitingSignature.map((po) => po.id), finance),
     previousPoNoByRevision(awaitingSignature.map((po) => po.id)),
+    revisionChangeCounts(awaitingSignature.map((po) => po.id), finance),
   ]);
 
   const { data: allPending } = await supabase
@@ -423,7 +427,7 @@ async function ApprovalsTab({
                 <TableRow key={po.id}>
                   <TableCell>
                     <Link href={`${basePath}/${po.id}`} className="text-primary hover:underline">{po.po_no}</Link>
-                    <PriceUpBadge count={increases.get(po.id)?.length ?? 0} />
+                    <PriceUpBadge count={increases.get(po.id)?.length ?? 0} /><ChangesBadge count={changes.get(po.id)} />
                   </TableCell>
                   <TableCell>{po.vendor_id ? sigVendorName.get(po.vendor_id) ?? "—" : "—"}</TableCell>
                   <TableCell className="text-muted-foreground">{formatDate(po.created_at)}</TableCell>
@@ -508,6 +512,23 @@ async function getPriceIncreaseItems(poIds: string[], finance: boolean): Promise
 
 function signWarning(items: PriceIncreaseItem[] | undefined) {
   return items && items.length > 0 ? <PriceIncreaseNotice items={items} /> : undefined;
+}
+
+/** Revision id → how many things it changed from the version it replaces. */
+async function revisionChangeCounts(ids: string[], finance: boolean): Promise<Map<string, number>> {
+  const supabase = await createClient();
+  const reviews = await getPoRevisionReviews(supabase, ids, { finance });
+  return new Map([...reviews].map(([id, r]) => [id, changeCount(r)]));
+}
+
+/** "3 changes" next to a revision waiting to be signed. */
+function ChangesBadge({ count }: { count: number | undefined }) {
+  if (count === undefined) return null;
+  return (
+    <Badge variant="secondary" className="ml-2 align-middle">
+      {count === 0 ? "No changes" : count === 1 ? "1 change" : `${count} changes`}
+    </Badge>
+  );
 }
 
 function PriceUpBadge({ count }: { count: number }) {
