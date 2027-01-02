@@ -3,12 +3,41 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Lock, CheckCircle2, AlertTriangle, XCircle, ArrowRight } from "lucide-react";
+import { Lock, CheckCircle2, AlertTriangle, XCircle, ArrowRight, Clock, Truck, FileClock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
-import { formatNumber } from "@/lib/utils";
+import { formatDate, formatNumber } from "@/lib/utils";
 import type { ActionResult } from "./actions";
+
+/** One line of "Where it came from". */
+export type StockSource =
+  | {
+      /** used = already consumed (In WIP); blocked = reserved for this project now. */
+      kind: "used" | "blocked";
+      qty: number;
+      /** Where the stock first came in: a GRN for this project, general stock, another project's GRN, or opening stock with no GRN. */
+      origin: "this_project" | "stock" | "other_project" | "no_grn";
+      grnId: string | null;
+      grnNo: string | null;
+      receivedAt: string | null;
+      poId: string | null;
+      poNo: string | null;
+      fromProjectNo: string | null;
+    }
+  | { kind: "grn_unsigned"; qty: number; grnId: string; grnNo: string; receivedAt: string | null }
+  | {
+      kind: "ordered";
+      /** Still to come on this PO line. */
+      qty: number;
+      ordered: number;
+      poId: string;
+      poNo: string;
+      expectedDate: string | null;
+      /** The line is on a revision that is waiting to be signed; the vendor has the earlier version. */
+      revisionPending: boolean;
+    }
+  | { kind: "po_unsigned"; qty: number; poId: string; poNo: string; poStatus: string };
 
 export type StockStatusRow = {
   component_id: string;
@@ -19,7 +48,10 @@ export type StockStatusRow = {
   blocked_mine: number;
   open_available: number;
   elsewhere: { project_no: string; qty: number }[];
-  status: "in_wip" | "blocked" | "available" | "issued_elsewhere" | "out_of_stock";
+  status: "in_wip" | "blocked" | "available" | "grn_unsigned" | "ordered" | "po_unsigned" | "issued_elsewhere" | "not_ordered";
+  /** What's still needed after everything in stock, received, ordered and raised is counted. */
+  still_missing: number;
+  sources: StockSource[];
   /** Consumables are never blocked — consumed straight from stock. */
   consumable?: boolean;
 };
@@ -28,8 +60,11 @@ const STATUS_META: Record<StockStatusRow["status"], { label: string; icon: React
   in_wip:           { label: "In WIP — already used",    icon: CheckCircle2,  className: "text-emerald-700" },
   blocked:          { label: "Blocked for this project", icon: Lock,          className: "text-blue-700" },
   available:        { label: "Available — not yet blocked", icon: CheckCircle2, className: "text-green-700" },
+  grn_unsigned:     { label: "Received — GRN awaiting signature", icon: Clock, className: "text-amber-700" },
+  ordered:          { label: "Ordered — not delivered yet", icon: Truck,         className: "text-sky-700" },
+  po_unsigned:      { label: "PO raised — not signed yet",  icon: FileClock,     className: "text-amber-700" },
   issued_elsewhere: { label: "Issued to another project",  icon: AlertTriangle, className: "text-amber-700" },
-  out_of_stock:     { label: "Out of stock",                icon: XCircle,       className: "text-muted-foreground" },
+  not_ordered:      { label: "Not ordered",                 icon: XCircle,       className: "text-red-700" },
 };
 
 export function StockStatusPanel({
@@ -129,6 +164,7 @@ export function StockStatusPanel({
             <TableHead>Blocked (mine)</TableHead>
             <TableHead>Available</TableHead>
             <TableHead>Status</TableHead>
+            <TableHead>Where it came from</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -153,6 +189,11 @@ export function StockStatusPanel({
                   <span className={`inline-flex items-center gap-1 text-xs ${meta.className}`}>
                     <Icon className="size-3.5" /> {meta.label}
                   </span>
+                  {r.still_missing > 0 && r.status !== "not_ordered" && (
+                    <span className="block text-[11px] text-red-700">
+                      {formatNumber(r.still_missing)} still not ordered
+                    </span>
+                  )}
                   {/* Another project holding the same part is only a problem when
                       this one is actually short of it. When this project's own
                       demand is already covered, an unlabelled amber chip naming
@@ -176,6 +217,17 @@ export function StockStatusPanel({
                     </div>
                   )}
                 </TableCell>
+                <TableCell className="min-w-64 text-xs">
+                  {r.sources.length === 0 ? (
+                    <span className="text-muted-foreground">
+                      {r.status === "not_ordered" ? "No PO raised for this project" : "—"}
+                    </span>
+                  ) : (
+                    <ul className="space-y-0.5">
+                      {r.sources.map((src, i) => <SourceLine key={i} s={src} />)}
+                    </ul>
+                  )}
+                </TableCell>
               </TableRow>
             );
           })}
@@ -185,5 +237,77 @@ export function StockStatusPanel({
         Stock "issued to another project" can be freed from that component's Inventory page (admin/team lead → Unissue).
       </p>
     </div>
+  );
+}
+
+const linkCls = "text-primary hover:underline";
+
+function PoLink({ id, no }: { id: string | null; no: string | null }) {
+  if (!no) return null;
+  return id ? <Link href={`/purchase-orders/${id}`} className={linkCls}>{no}</Link> : <>{no}</>;
+}
+
+function GrnLink({ id, no }: { id: string | null; no: string | null }) {
+  if (!no) return null;
+  return id ? <Link href={`/grn/${id}`} className={linkCls}>{no}</Link> : <>{no}</>;
+}
+
+function SourceLine({ s }: { s: StockSource }) {
+  const qty = <span className="font-medium tabular-nums">{formatNumber(s.qty)}</span>;
+
+  if (s.kind === "grn_unsigned") {
+    return (
+      <li>
+        {qty} on <GrnLink id={s.grnId} no={s.grnNo} />
+        {s.receivedAt && <> ({formatDate(s.receivedAt)})</>}
+        <span className="text-amber-700"> — GRN awaiting signature</span>
+      </li>
+    );
+  }
+
+  if (s.kind === "ordered") {
+    const overdue = !!s.expectedDate && s.expectedDate < new Date().toISOString().slice(0, 10);
+    return (
+      <li>
+        {qty}
+        {s.qty < s.ordered && <> of {formatNumber(s.ordered)}</>} still to come on <PoLink id={s.poId} no={s.poNo} />
+        {s.expectedDate && (
+          <span className={overdue ? "text-red-700" : "text-muted-foreground"}>
+            {overdue ? ` — overdue since ${formatDate(s.expectedDate)}` : ` — due ${formatDate(s.expectedDate)}`}
+          </span>
+        )}
+        {s.revisionPending && <span className="text-amber-700"> (revision waiting for signature)</span>}
+      </li>
+    );
+  }
+
+  if (s.kind === "po_unsigned") {
+    return (
+      <li>
+        {qty} on <PoLink id={s.poId} no={s.poNo} />
+        <span className="text-amber-700">
+          {s.poStatus === "draft" ? " — draft, not signed yet" : " — waiting for signature"}
+        </span>
+      </li>
+    );
+  }
+
+  const verb = s.kind === "used" ? "used" : "blocked";
+  const grn = s.grnNo ? (
+    <>
+      {s.poNo ? <><PoLink id={s.poId} no={s.poNo} /> → </> : null}
+      <GrnLink id={s.grnId} no={s.grnNo} />
+      {s.receivedAt && <> ({formatDate(s.receivedAt)})</>}
+    </>
+  ) : null;
+
+  return (
+    <li>
+      {qty} {verb} ·{" "}
+      {s.origin === "this_project" && grn}
+      {s.origin === "stock" && <>from stock{grn && <>, {grn}</>}</>}
+      {s.origin === "other_project" && <>borrowed from {s.fromProjectNo ?? "another project"}{grn && <>, {grn}</>}</>}
+      {s.origin === "no_grn" && <span className="text-muted-foreground">opening stock (no GRN)</span>}
+    </li>
   );
 }

@@ -15,7 +15,7 @@ import { BomPanel } from "./bom-panel";
 import { diffBom, type BomReview, type SavedBomLine } from "@/lib/bom-diff";
 import { IssuedPanel } from "./issued-panel";
 import { DispatchedPanel, type DispatchRow } from "./dispatched-panel";
-import { StockStatusPanel, type StockStatusRow } from "./stock-status-panel";
+import { StockStatusPanel, type StockStatusRow, type StockSource } from "./stock-status-panel";
 import { JobWorkPanel, type JwStockRow, type JwOrderRow } from "./job-work-panel";
 import { ShortfallPanel } from "./shortfall-panel";
 import { loadShortfallSupply } from "@/lib/server/shortfall-supply";
@@ -241,7 +241,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
   // Lots cover the BOM's components and the shortfall's (which can include
   // sub-assembly children), so the shortfall can say what is covering each one.
   const lotComponentIds = [...new Set([...plannedComponentIds, ...shortfallRows.map((r) => r.component_id).filter(Boolean)])];
-  const [{ data: jwComps }, statusLots] = await Promise.all([
+  const [{ data: jwComps }, statusLots, { data: stockSources, error: stockSourcesError }, { data: openPoLines, error: openPoLinesError }, { data: unsignedGrnLines, error: unsignedGrnError }] = await Promise.all([
     plannedComponentIds.length
       ? supabase.from("components").select("id, jw_vendor_id").in("id", plannedComponentIds).eq("is_job_work", true)
       : Promise.resolve({ data: [] }),
@@ -254,8 +254,84 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
         .gt("qty_on_hand", 0)
         .order("id")
         .range(f, t)),
+    // "Where it came from" on Stock status: used + blocked stock traced to its GRN/PO.
+    supabase.rpc("project_stock_sources", { p_project_id: id }),
+    // PO lines for this project that are raised but not fully delivered. No rates.
+    supabase
+      .from("po_lines")
+      .select("id, component_id, qty_ordered, qty_received, expected_date, revised_from_line_id, purchase_orders!inner(id, po_no, status)")
+      .eq("project_id", id)
+      .neq("line_status", "cancelled")
+      .in("purchase_orders.status", ["draft", "pending_signature", "sent", "partial"]),
+    // Received for this project but the GRN isn't signed yet, so it isn't stock.
+    supabase
+      .from("grn_lines")
+      .select("id, component_id, qty_received, po_line_id, grns!inner(id, grn_no, received_at)")
+      .eq("project_id", id)
+      .is("processed_at", null),
   ]);
+  for (const e of [stockSourcesError, openPoLinesError, unsignedGrnError]) {
+    if (e) console.error("project stock status sources:", e.message);
+  }
   const jwComponentIds = new Set((jwComps ?? []).map((c) => c.id));
+
+  // Group the "Where it came from" lines per component, with totals for the status.
+  const sourcesByComponent = new Map<string, StockSource[]>();
+  const pipeline = new Map<string, { grnUnsigned: number; ordered: number; poUnsigned: number }>();
+  const addSource = (cid: string, src: StockSource) => {
+    const list = sourcesByComponent.get(cid) ?? [];
+    list.push(src);
+    sourcesByComponent.set(cid, list);
+  };
+  const bump = (cid: string, key: "grnUnsigned" | "ordered" | "poUnsigned", qty: number) => {
+    const p = pipeline.get(cid) ?? { grnUnsigned: 0, ordered: 0, poUnsigned: 0 };
+    p[key] += qty;
+    pipeline.set(cid, p);
+  };
+  type SourceRow = { bucket: string; component_id: string; qty: number; source_kind: string; grn_id: string | null; grn_no: string | null; received_at: string | null; po_id: string | null; po_no: string | null; from_project_no: string | null };
+  // Embedded rows can come back typed as object or array; take the one row.
+  const one = <T,>(x: T | T[] | null): T | null => (Array.isArray(x) ? x[0] ?? null : x);
+  for (const r of ((stockSources ?? []) as SourceRow[]).filter((r) => Number(r.qty) > 0)) {
+    addSource(r.component_id, {
+      kind: r.bucket === "blocked" ? "blocked" : "used",
+      qty: Number(r.qty),
+      origin: (r.source_kind as "this_project" | "stock" | "other_project" | "no_grn"),
+      grnId: r.grn_id, grnNo: r.grn_no, receivedAt: r.received_at,
+      poId: r.po_id, poNo: r.po_no, fromProjectNo: r.from_project_no,
+    });
+  }
+  const unsignedOnPoLine = new Map<string, number>();
+  for (const g of unsignedGrnLines ?? []) {
+    const qty = Number(g.qty_received ?? 0);
+    const grn = one(g.grns) as { id: string; grn_no: string; received_at: string | null } | null;
+    if (!g.component_id || qty <= 0 || !grn) continue;
+    if (g.po_line_id) unsignedOnPoLine.set(g.po_line_id, (unsignedOnPoLine.get(g.po_line_id) ?? 0) + qty);
+    bump(g.component_id, "grnUnsigned", qty);
+    addSource(g.component_id, { kind: "grn_unsigned", qty, grnId: grn.id, grnNo: grn.grn_no, receivedAt: grn.received_at });
+  }
+  for (const l of openPoLines ?? []) {
+    const po = one(l.purchase_orders) as { id: string; po_no: string; status: string } | null;
+    if (!l.component_id || !po) continue;
+    const ordered = Number(l.qty_ordered ?? 0);
+    const toCome = ordered - Number(l.qty_received ?? 0) - (unsignedOnPoLine.get(l.id) ?? 0);
+    if (toCome <= 0) continue;
+    const unsigned = po.status === "draft" || po.status === "pending_signature";
+    // A line carried over from the signed version the vendor already has is
+    // still on order while its revision waits to be signed; a line the revision
+    // adds isn't ordered until someone signs it.
+    if (!unsigned || l.revised_from_line_id) {
+      bump(l.component_id, "ordered", toCome);
+      addSource(l.component_id, {
+        kind: "ordered", qty: toCome, ordered, poId: po.id, poNo: po.po_no,
+        expectedDate: l.expected_date, revisionPending: unsigned,
+      });
+    } else {
+      bump(l.component_id, "poUnsigned", toCome);
+      addSource(l.component_id, { kind: "po_unsigned", qty: toCome, poId: po.id, poNo: po.po_no, poStatus: po.status });
+    }
+  }
+  const SOURCE_ORDER: Record<StockSource["kind"], number> = { used: 0, blocked: 1, grn_unsigned: 2, ordered: 3, po_unsigned: 4 };
+  for (const list of sourcesByComponent.values()) list.sort((a, b) => SOURCE_ORDER[a.kind] - SOURCE_ORDER[b.kind]);
 
   const otherProjectIds = [...new Set(statusLots
     .filter((l) => l.project_id && l.project_id !== id)
@@ -316,12 +392,30 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
       const consumedMine = issuedByComponent.get(cid) ?? 0;
       const outstanding = Math.max(required - consumedMine, 0);
 
+      // Each later stage counts everything before it: what's blocked, what's
+      // free in stock, what's arrived on an unsigned GRN, what's on order, and
+      // what's on a PO nobody has signed yet. The status is the first stage
+      // that covers what's still needed.
+      const pipe = pipeline.get(cid) ?? { grnUnsigned: 0, ordered: 0, poUnsigned: 0 };
+      const inStock = blockedMine + openAvailable;
+      const upToGrn = inStock + pipe.grnUnsigned;
+      const upToOrdered = upToGrn + pipe.ordered;
+      const upToRaised = upToOrdered + pipe.poUnsigned;
       let status: StockStatusRow["status"];
       if (outstanding <= 0) status = "in_wip";
       else if (blockedMine >= outstanding) status = "blocked";
-      else if (blockedMine + openAvailable >= outstanding) status = "available";
+      else if (inStock >= outstanding) status = "available";
+      else if (pipe.grnUnsigned > 0 && upToGrn >= outstanding) status = "grn_unsigned";
+      else if (pipe.ordered > 0 && upToOrdered >= outstanding) status = "ordered";
+      else if (pipe.poUnsigned > 0 && upToRaised >= outstanding) status = "po_unsigned";
+      // Not fully covered: name the furthest-back stage that has something, and
+      // the row also says how much is still not ordered.
+      else if (pipe.poUnsigned > 0) status = "po_unsigned";
+      else if (pipe.ordered > 0) status = "ordered";
+      else if (pipe.grnUnsigned > 0) status = "grn_unsigned";
       else if (elsewhere.length > 0) status = "issued_elsewhere";
-      else status = "out_of_stock";
+      else status = "not_ordered";
+      const stillMissing = Math.max(outstanding - upToRaised, 0);
 
       return {
         component_id: cid,
@@ -333,6 +427,8 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
         open_available: openAvailable,
         elsewhere,
         status,
+        still_missing: status === "issued_elsewhere" ? 0 : stillMissing,
+        sources: sourcesByComponent.get(cid) ?? [],
       };
     })
     .sort((a, b) => a.component_label.localeCompare(b.component_label));

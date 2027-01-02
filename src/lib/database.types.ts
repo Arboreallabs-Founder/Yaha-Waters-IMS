@@ -6125,6 +6125,22 @@ export type Database = {
           from_project_no: string | null
         }[]
       }
+      project_stock_sources: {
+        Args: { p_project_id: string }
+        Returns: {
+          bucket: string
+          component_id: string
+          qty: number
+          source_kind: string
+          grn_id: string | null
+          grn_no: string | null
+          received_at: string | null
+          po_id: string | null
+          po_no: string | null
+          from_project_id: string | null
+          from_project_no: string | null
+        }[]
+      }
       reject_po: {
         Args: { p_po_id: string; p_reason: string }
         Returns: Json
